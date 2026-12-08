@@ -6,7 +6,7 @@ import {
   Loader2, Calendar, Users, Trash2, RefreshCw, X, PlusCircle, 
   Clock, ChevronLeft, ChevronRight, HelpCircle, AlertCircle,
   Copy, Check, UserCheck, DollarSign, CheckCircle2,
-  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil, Lock
+  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil, Lock, FileSpreadsheet
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,6 +36,15 @@ const converterMoedaParaFloat = (valorStr) => {
   if (!valorStr) return 0;
   const limpo = String(valorStr).replace(/\./g, "").replace(",", ".");
   return parseFloat(limpo) || 0;
+};
+
+const escaparHtml = (texto) => {
+  if (texto === null || texto === undefined) return "";
+  return String(texto)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 };
 
 const sugerirLucroDoRegime = (orc, regimeObj) => {
@@ -357,7 +366,6 @@ export default function GestaoOrcamentos() {
 
   // Gestão de Venda Fechada (Abertura para novo fechamento ou edição pelo Gerente)
   const abrirModalFechamentoVenda = (orc) => {
-    // Se a venda já está fechada e o usuário não é gestor, bloqueia edição
     if (orc.vendaFechada && !ehGestor) {
       abrirAvisoRestritoGerente();
       return;
@@ -385,7 +393,6 @@ export default function GestaoOrcamentos() {
     const { orcamento, regimeSelecionado, valorFechado, lucroFechado } = modalVendaConfig;
     if (!orcamento?.id) return;
 
-    // Trava dupla: equipe não pode sobrescrever venda já fechada
     if (orcamento.vendaFechada && !ehGestor) {
       setModalVendaConfig({
         aberto: false,
@@ -455,7 +462,6 @@ export default function GestaoOrcamentos() {
   };
 
   const reabrirCotacao = (orc) => {
-    // Somente o Gerente/Master pode reabrir uma venda fechada
     if (!ehGestor) {
       abrirAvisoRestritoGerente();
       return;
@@ -648,6 +654,253 @@ export default function GestaoOrcamentos() {
     ? totalFaturadoFechado / vendasFechadasFiltradas.length 
     : 0;
 
+  // =========================================================================
+  // EXPORTAÇÃO EXCEL COLORIDO ESTILIZADO DE ACORDO COM OS FILTROS ATIVOS
+  // =========================================================================
+  const exportarParaExcelColorido = () => {
+    if (orcamentosFiltrados.length === 0) {
+      abrirAlerta("Nada para Exportar", "Não há cotações nos filtros selecionados para gerar a planilha.");
+      return;
+    }
+
+    const agora = new Date();
+    const dataGeracaoStr = `${String(agora.getDate()).padStart(2, "0")}/${String(
+      agora.getMonth() + 1
+    ).padStart(2, "0")}/${agora.getFullYear()} às ${String(agora.getHours()).padStart(
+      2,
+      "0"
+    )}:${String(agora.getMinutes()).padStart(2, "0")}`;
+
+    const dataArquivoStr = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(agora.getDate()).padStart(2, "0")}`;
+
+    // Descrição legível dos filtros aplicados
+    const resumoFiltros = [];
+    if (filtroPeriodo !== "todos") resumoFiltros.push(`Período: ${filtroPeriodo.toUpperCase()}`);
+    if (filtroColaborador !== "todos") resumoFiltros.push(`Vendedor: ${filtroColaborador}`);
+    if (filtroStatusVenda !== "todos") resumoFiltros.push(`Status: ${filtroStatusVenda === "fechado" ? "Vendas Fechadas" : "Em Aberto"}`);
+    if (filtroCheckin) resumoFiltros.push(`Check-in: ${filtroCheckin}`);
+    if (buscaGeral) resumoFiltros.push(`Busca: "${buscaGeral}"`);
+    const textoFiltros = resumoFiltros.length > 0 ? resumoFiltros.join(" | ") : "Todos os registros (Sem filtro)";
+
+    const fmtMoeda = (v) =>
+      Number(v || 0).toLocaleString("pt-BR", {
+        style: "currency",
+        currency: "BRL",
+        minimumFractionDigits: 2,
+      });
+
+    let totalCustoGeral = 0;
+
+    const linhasHtml = orcamentosFiltrados
+      .map((orc, index) => {
+        const isFechado = Boolean(orc.vendaFechada);
+        const bgLinha = isFechado
+          ? "#ecfdf5" // Verde bem claro para vendas fechadas
+          : index % 2 === 0
+          ? "#ffffff"
+          : "#f8fafc";
+
+        const idCurto = `#${orc.id.slice(0, 6).toUpperCase()}`;
+        const criadoEmStr = formatarDataHoraCriacao(orc.criadoEm);
+        const vendedorStr = orc.criadoPor?.nome || agencia?.nome || "-";
+        const clienteStr = orc.clienteNome || "Não informado";
+        const telStr = formatarNumeroTelefone(orc.clienteWhatsapp) || "-";
+        const hotelStr = orc.hotel?.nome || "-";
+        const aptoStr = orc.acomodacaoEscolhida || (orc.tipoOrcamento === "grupos" ? "Grupo" : "-");
+        const periodoStr = orc.periodoFormatado || "-";
+        const hospedesStr = formatarHospedesLimpo(orc);
+        const statusLabel = isFechado ? "VENDA FECHADA" : "EM ABERTO";
+        const statusBg = isFechado ? "#059669" : "#f59e0b";
+
+        const regimeFechadoOuCotado = isFechado
+          ? orc.fechamento?.regimeNome || "-"
+          : (orc.regimes || []).map((r) => `${r.nome}: R$ ${r.valor}`).join(" | ") || "-";
+
+        const valorVendaNum = isFechado
+          ? typeof orc.fechamento?.valorFechadoNum === "number"
+            ? orc.fechamento.valorFechadoNum
+            : converterMoedaParaFloat(orc.fechamento?.valorFechado)
+          : 0;
+
+        const lucroVendaNum = isFechado
+          ? typeof orc.fechamento?.lucroFechadoNum === "number"
+            ? orc.fechamento.lucroFechadoNum
+            : converterMoedaParaFloat(orc.fechamento?.lucroFechado)
+          : 0;
+
+        const custoVendaNum = isFechado ? Math.max(valorVendaNum - lucroVendaNum, 0) : 0;
+        totalCustoGeral += custoVendaNum;
+
+        const fups = [];
+        if (orc.followUp1Enviado) fups.push("F1");
+        if (orc.followUp2Enviado) fups.push("F2");
+        if (orc.followUp3Enviado) fups.push("F3");
+        const fupStr = fups.length > 0 ? fups.join(", ") : "-";
+
+        return `
+          <tr style="background-color: ${bgLinha}; font-size: 11pt;">
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; font-weight: bold; color: #334155;">${escaparHtml(idCurto)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; color: #475569;">${escaparHtml(criadoEmStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; font-weight: bold; color: #6b21a8;">${escaparHtml(vendedorStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; font-weight: bold; color: #0f172a;">${escaparHtml(clienteStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; color: #334155;">${escaparHtml(telStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; font-weight: bold; color: #064e3b;">${escaparHtml(hotelStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; color: #334155;">${escaparHtml(aptoStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; color: #0f172a;">${escaparHtml(periodoStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; color: #334155;">${escaparHtml(hospedesStr)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; background-color: ${statusBg}; color: #ffffff; font-weight: bold;">${statusLabel}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; color: #1e293b;">${escaparHtml(regimeFechadoOuCotado)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; font-weight: bold; color: ${isFechado ? "#047857" : "#94a3b8"};">
+              ${isFechado ? fmtMoeda(valorVendaNum) : "-"}
+            </td>
+            ${
+              ehGestor
+                ? `
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; color: #475569;">
+                    ${isFechado ? fmtMoeda(custoVendaNum) : "-"}
+                  </td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; font-weight: bold; color: ${isFechado ? "#0f766e" : "#94a3b8"}; background-color: ${isFechado ? "#ccfbf1" : bgLinha};">
+                    ${isFechado ? fmtMoeda(lucroVendaNum) : "-"}
+                  </td>
+                `
+                : ""
+            }
+            <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; font-weight: bold; color: #0369a1;">${escaparHtml(fupStr)}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const totalColunas = ehGestor ? 15 : 13;
+
+    const htmlExcel = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="UTF-8" />
+        <!--[if gte mso 9]>
+        <xml>
+          <x:ExcelWorkbook>
+            <x:ExcelWorksheets>
+              <x:ExcelWorksheet>
+                <x:Name>Relatório Cotações</x:Name>
+                <x:WorksheetOptions>
+                  <x:DisplayGridlines/>
+                </x:WorksheetOptions>
+              </x:ExcelWorksheet>
+            </x:ExcelWorksheets>
+          </x:ExcelWorkbook>
+        </xml>
+        <![endif]-->
+      </head>
+      <body style="font-family: Arial, Helvetica, sans-serif;">
+        <table>
+          <!-- TÍTULO PRINCIPAL -->
+          <tr>
+            <td colspan="${totalColunas}" style="background-color: #064e3b; color: #ffffff; font-size: 16pt; font-weight: bold; padding: 12px 14px; border: 1px solid #064e3b;">
+              RELATÓRIO DE COTAÇÕES E RESULTADOS • ${escaparHtml((agencia?.nome || "FAST ORÇAMENTO").toUpperCase())}
+            </td>
+          </tr>
+          <tr>
+            <td colspan="${totalColunas}" style="background-color: #ecfdf5; color: #065f46; font-size: 10pt; padding: 6px 14px; border: 1px solid #a7f3d0;">
+              <strong>Emitido em:</strong> ${escaparHtml(dataGeracaoStr)} &nbsp;|&nbsp; <strong>Filtros aplicados:</strong> ${escaparHtml(textoFiltros)}
+            </td>
+          </tr>
+          <tr><td colspan="${totalColunas}" style="height: 10px;"></td></tr>
+
+          <!-- BLOCO RESUMO EXECUTIVO -->
+          <tr>
+            <td colspan="3" style="background-color: #059669; color: #ffffff; font-weight: bold; padding: 8px; border: 1px solid #047857; text-align: center;">VENDAS FECHADAS</td>
+            ${
+              ehGestor
+                ? `<td colspan="3" style="background-color: #0d9488; color: #ffffff; font-weight: bold; padding: 8px; border: 1px solid #0f766e; text-align: center;">LUCRO REALIZADO (${margemMediaPercentual.toFixed(1).replace(".", ",")}%)</td>`
+                : ""
+            }
+            <td colspan="3" style="background-color: #1d4ed8; color: #ffffff; font-weight: bold; padding: 8px; border: 1px solid #1e40af; text-align: center;">COTAÇÕES CONVERTIDAS</td>
+            <td colspan="3" style="background-color: #d97706; color: #ffffff; font-weight: bold; padding: 8px; border: 1px solid #b45309; text-align: center;">TICKET MÉDIO</td>
+          </tr>
+          <tr>
+            <td colspan="3" style="background-color: #d1fae5; color: #064e3b; font-size: 13pt; font-weight: bold; padding: 10px; border: 1px solid #6ee7b7; text-align: center;">${fmtMoeda(totalFaturadoFechado)}</td>
+            ${
+              ehGestor
+                ? `<td colspan="3" style="background-color: #ccfbf1; color: #115e59; font-size: 13pt; font-weight: bold; padding: 10px; border: 1px solid #5eead4; text-align: center;">${fmtMoeda(totalLucroFechado)}</td>`
+                : ""
+            }
+            <td colspan="3" style="background-color: #dbeafe; color: #1e3a8a; font-size: 13pt; font-weight: bold; padding: 10px; border: 1px solid #93c5fd; text-align: center;">${vendasFechadasFiltradas.length} de ${orcamentosFiltrados.length} cotação(ões)</td>
+            <td colspan="3" style="background-color: #fef3c7; color: #78350f; font-size: 13pt; font-weight: bold; padding: 10px; border: 1px solid #fcd34d; text-align: center;">${fmtMoeda(ticketMedioFechado)}</td>
+          </tr>
+          <tr><td colspan="${totalColunas}" style="height: 12px;"></td></tr>
+
+          <!-- CABEÇALHO DA TABELA -->
+          <tr style="background-color: #064e3b; color: #ffffff; font-weight: bold; font-size: 10pt; text-align: center;">
+            <th style="border: 1px solid #022c22; padding: 8px;">ID</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">DATA / HORA</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">VENDEDOR</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">CLIENTE</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">WHATSAPP</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">HOTEL / RESORT</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">ACOMODAÇÃO</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">PERÍODO</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">HÓSPEDES</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">STATUS</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">REGIME / PROPOSTA</th>
+            <th style="border: 1px solid #022c22; padding: 8px;">VALOR FECHADO</th>
+            ${
+              ehGestor
+                ? `
+                  <th style="border: 1px solid #022c22; padding: 8px;">CUSTO NET</th>
+                  <th style="border: 1px solid #022c22; padding: 8px; background-color: #0f766e;">LUCRO REAL</th>
+                `
+                : ""
+            }
+            <th style="border: 1px solid #022c22; padding: 8px;">FOLLOW-UP</th>
+          </tr>
+
+          <!-- LINHAS DOS DADOS -->
+          ${linhasHtml}
+
+          <!-- RODAPÉ DE TOTAIS -->
+          <tr style="background-color: #0f172a; color: #ffffff; font-weight: bold; font-size: 11pt;">
+            <td colspan="11" style="border: 1px solid #0f172a; padding: 9px 12px; text-align: right;">
+              TOTAIS CONSOLIDADOS DO FILTRO (${vendasFechadasFiltradas.length} venda(s) fechada(s)):
+            </td>
+            <td style="border: 1px solid #0f172a; padding: 9px 8px; text-align: right; background-color: #047857; color: #ffffff;">
+              ${fmtMoeda(totalFaturadoFechado)}
+            </td>
+            ${
+              ehGestor
+                ? `
+                  <td style="border: 1px solid #0f172a; padding: 9px 8px; text-align: right; color: #cbd5e1;">
+                    ${fmtMoeda(totalCustoGeral)}
+                  </td>
+                  <td style="border: 1px solid #0f172a; padding: 9px 8px; text-align: right; background-color: #0d9488; color: #ffffff;">
+                    ${fmtMoeda(totalLucroFechado)}
+                  </td>
+                `
+                : ""
+            }
+            <td style="border: 1px solid #0f172a; padding: 9px 8px;"></td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `;
+
+    const blob = new Blob(["\ufeff", htmlExcel], {
+      type: "application/vnd.ms-excel;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Relatorio_Cotacoes_${dataArquivoStr}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   const totalPaginas = Math.ceil(orcamentosFiltrados.length / ITENS_POR_PAGINA) || 1;
   const indexInicial = (paginaAtual - 1) * ITENS_POR_PAGINA;
   const orcamentosPaginados = orcamentosFiltrados.slice(indexInicial, indexInicial + ITENS_POR_PAGINA);
@@ -690,6 +943,17 @@ export default function GestaoOrcamentos() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={exportarParaExcelColorido}
+            disabled={carregando || orcamentosFiltrados.length === 0}
+            className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg text-white transition flex items-center gap-1.5 text-xs font-bold shadow-sm active:scale-95"
+            title="Exportar planilha Excel colorida com os filtros selecionados"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
+            <span>Exportar Excel</span>
+          </button>
+
           {ehGestor && (
             <button
               onClick={() => setModalConfigFollowUpAberto(true)}
