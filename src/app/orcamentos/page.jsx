@@ -6,7 +6,7 @@ import {
   Loader2, Calendar, Users, Trash2, RefreshCw, X, PlusCircle, 
   Clock, ChevronLeft, ChevronRight, HelpCircle, AlertCircle,
   Copy, Check, UserCheck, DollarSign, CheckCircle2,
-  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil
+  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil, Lock
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -41,17 +41,14 @@ const converterMoedaParaFloat = (valorStr) => {
 const sugerirLucroDoRegime = (orc, regimeObj) => {
   if (!orc || !regimeObj) return "";
 
-  // 1. Se já existir fechamento anterior salvo com lucro
   if (orc.fechamento?.lucroFechado && orc.fechamento?.regimeNome === regimeObj.nome) {
     return orc.fechamento.lucroFechado;
   }
 
-  // 2. Se veio da aba Especial, já possui lucro calculado no regime
   if (regimeObj.lucro && converterMoedaParaFloat(regimeObj.lucro) > 0) {
     return regimeObj.lucro;
   }
 
-  // 3. Se teve Mark-up divisor aplicado na geração (Individual ou Excursões)
   const markupPerc = parseFloat(orc.markupAplicado || "0") || 0;
   const valorVendaNum = converterMoedaParaFloat(regimeObj.valor);
   if (markupPerc > 0 && valorVendaNum > 0) {
@@ -79,10 +76,8 @@ export default function GestaoOrcamentos() {
   const [colaboradores, setColaboradores] = useState([]);
   const [carregando, setCarregando] = useState(true);
 
-  // Controle de cópia rápida do telefone
   const [copiadoId, setCopiadoId] = useState(null);
 
-  // Modelos de follow-up e Instagram da agência
   const [configFollowUp, setConfigFollowUp] = useState({
     instagram: "@caldasnovasviagem",
     f1: MODELOS_FOLLOWUP_PADRAO.f1,
@@ -113,10 +108,10 @@ export default function GestaoOrcamentos() {
     lucroFechado: "",
   });
 
-  // Modal Customizado Alerta/Confirmação
+  // Modal Customizado Alerta/Confirmação/Bloqueio
   const [modalConfig, setModalConfig] = useState({
     aberto: false,
-    tipo: "confirm",
+    tipo: "confirm", // "confirm" | "alert" | "restrito"
     titulo: "",
     mensagem: "",
     onConfirm: null,
@@ -142,6 +137,17 @@ export default function GestaoOrcamentos() {
     });
   };
 
+  const abrirAvisoRestritoGerente = () => {
+    setModalConfig({
+      aberto: true,
+      tipo: "restrito",
+      titulo: "Acesso Restrito ao Gerente",
+      mensagem:
+        "Esta venda já foi fechada e bloqueada para alterações. Para reabrir a cotação ou editar os valores da reserva, solicite a liberação diretamente ao Gerente.",
+      onConfirm: null,
+    });
+  };
+
   const fecharModal = () => {
     setModalConfig((prev) => ({ ...prev, aberto: false }));
   };
@@ -157,6 +163,8 @@ export default function GestaoOrcamentos() {
     carregarDados(ag.id);
     carregarConfigAgencia(ag.id);
   }, []);
+
+  const ehGestor = !agencia?.permissao || agencia.permissao === "gestor";
 
   const carregarConfigAgencia = async (agenciaId) => {
     if (!agenciaId) return;
@@ -347,8 +355,14 @@ export default function GestaoOrcamentos() {
     }
   };
 
-  // Gestão de Venda Fechada (Abertura para novo fechamento ou edição de valores)
+  // Gestão de Venda Fechada (Abertura para novo fechamento ou edição pelo Gerente)
   const abrirModalFechamentoVenda = (orc) => {
+    // Se a venda já está fechada e o usuário não é gestor, bloqueia edição
+    if (orc.vendaFechada && !ehGestor) {
+      abrirAvisoRestritoGerente();
+      return;
+    }
+
     const regimesDisponiveis = orc.regimes || [];
     const regimeSalvo = orc.fechamento?.regimeNome
       ? regimesDisponiveis.find((r) => r.nome === orc.fechamento.regimeNome)
@@ -370,6 +384,19 @@ export default function GestaoOrcamentos() {
   const salvarFechamentoVenda = async () => {
     const { orcamento, regimeSelecionado, valorFechado, lucroFechado } = modalVendaConfig;
     if (!orcamento?.id) return;
+
+    // Trava dupla: equipe não pode sobrescrever venda já fechada
+    if (orcamento.vendaFechada && !ehGestor) {
+      setModalVendaConfig({
+        aberto: false,
+        orcamento: null,
+        regimeSelecionado: "",
+        valorFechado: "",
+        lucroFechado: "",
+      });
+      abrirAvisoRestritoGerente();
+      return;
+    }
 
     const totalNum = converterMoedaParaFloat(valorFechado);
     const lucroNum = converterMoedaParaFloat(lucroFechado);
@@ -428,6 +455,12 @@ export default function GestaoOrcamentos() {
   };
 
   const reabrirCotacao = (orc) => {
+    // Somente o Gerente/Master pode reabrir uma venda fechada
+    if (!ehGestor) {
+      abrirAvisoRestritoGerente();
+      return;
+    }
+
     abrirConfirmacao(
       "Reabrir Cotação",
       "Deseja remover o status de venda fechada desta cotação?",
@@ -514,8 +547,6 @@ export default function GestaoOrcamentos() {
     setCopiadoId(id);
     setTimeout(() => setCopiadoId(null), 2000);
   };
-
-  const ehGestor = !agencia?.permissao || agencia.permissao === "gestor";
 
   // Filtragem dos orçamentos
   const orcamentosFiltrados = orcamentos.filter((o) => {
@@ -635,7 +666,6 @@ export default function GestaoOrcamentos() {
     }
   };
 
-  // Cálculos em tempo real dentro do Modal de Fechamento
   const modalTotalNum = converterMoedaParaFloat(modalVendaConfig.valorFechado);
   const modalLucroNum = converterMoedaParaFloat(modalVendaConfig.lucroFechado);
   const modalCustoNum = Math.max(modalTotalNum - modalLucroNum, 0);
@@ -1077,17 +1107,29 @@ export default function GestaoOrcamentos() {
                     {/* COLUNA DIREITA: AÇÕES RÁPIDAS + ESPELHO DE LUCRO DA RESERVA */}
                     <div className="flex flex-col items-end gap-2 border-t md:border-t-0 pt-3 md:pt-0 shrink-0">
                       <div className="flex flex-wrap items-center gap-2 justify-end">
-                        {/* BOTÃO FECHAR VENDA / STATUS */}
+                        {/* BOTÃO FECHAR VENDA / STATUS (BLOQUEADO PARA EQUIPE APÓS FECHAR) */}
                         {isFechado ? (
-                          <button
-                            type="button"
-                            onClick={() => reabrirCotacao(orc)}
-                            className="flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs"
-                            title="Clique para reabrir este orçamento"
-                          >
-                            <Undo2 className="w-3.5 h-3.5 text-emerald-700" />
-                            <span>Fechado</span>
-                          </button>
+                          ehGestor ? (
+                            <button
+                              type="button"
+                              onClick={() => reabrirCotacao(orc)}
+                              className="flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs"
+                              title="Clique para reabrir este orçamento"
+                            >
+                              <Undo2 className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>Fechado</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={abrirAvisoRestritoGerente}
+                              className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs cursor-not-allowed"
+                              title="Venda bloqueada. Solicite ao Gerente para reabrir."
+                            >
+                              <Lock className="w-3.5 h-3.5 text-amber-600" />
+                              <span>Fechado</span>
+                            </button>
+                          )
                         ) : (
                           <button
                             type="button"
@@ -1183,7 +1225,7 @@ export default function GestaoOrcamentos() {
                         )}
                       </div>
 
-                      {/* ESPELHO DO RESULTADO FINANCEIRO DENTRO DA RESERVA (GESTOR) */}
+                      {/* ESPELHO DO RESULTADO FINANCEIRO DENTRO DA RESERVA (EXCLUSIVO GESTOR) */}
                       {isFechado && ehGestor && (
                         <div className="flex items-center gap-2 bg-teal-50/90 border border-teal-200 px-3 py-1.5 rounded-xl text-[11px] shadow-xs">
                           <span className="text-slate-600">
@@ -1521,16 +1563,22 @@ export default function GestaoOrcamentos() {
         </div>
       )}
 
-      {/* MODAL ESTILIZADO DE CONFIRMAÇÃO / ALERTA */}
+      {/* MODAL ESTILIZADO DE CONFIRMAÇÃO / ALERTA / BLOQUEIO GERENTE */}
       {modalConfig.aberto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl border border-slate-100 space-y-4">
             <div className="flex items-center gap-3">
               <div className={`p-2.5 rounded-xl ${
-                modalConfig.tipo === "confirm" ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"
+                modalConfig.tipo === "confirm"
+                  ? "bg-amber-100 text-amber-700"
+                  : modalConfig.tipo === "restrito"
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-blue-100 text-blue-700"
               }`}>
                 {modalConfig.tipo === "confirm" ? (
                   <HelpCircle className="w-6 h-6" />
+                ) : modalConfig.tipo === "restrito" ? (
+                  <Lock className="w-6 h-6" />
                 ) : (
                   <AlertCircle className="w-6 h-6" />
                 )}
