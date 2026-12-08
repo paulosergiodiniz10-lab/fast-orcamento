@@ -5,8 +5,8 @@ import {
   FileText, Search, ArrowLeft, MessageCircle, ExternalLink, 
   Loader2, Calendar, Users, Trash2, RefreshCw, X, PlusCircle, 
   Clock, ChevronLeft, ChevronRight, HelpCircle, AlertCircle,
-  Copy, Check, Phone, UserCheck, DollarSign, CheckCircle2,
-  TrendingUp, Undo2, Settings, Send, Instagram
+  Copy, Check, UserCheck, DollarSign, CheckCircle2,
+  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -20,6 +20,56 @@ const MODELOS_FOLLOWUP_PADRAO = {
   f1: "Olá, {cliente}! Tudo bem? Passando para saber se conseguiu dar uma olhada na proposta que te enviei do *{hotel}* para o período de *{datas}*.\n\nLembrando que os parques já estão inclusos e as vagas com essa tarifa estão acabando! Ficou com alguma dúvida?",
   f2: "Oi, {cliente}! Tudo bem por aí? Passando rapidinho: você ainda tem planos de vir curtir Caldas Novas nas próximas semanas?\n\nSurgiram algumas condições especiais e novas tarifas promocionais por aqui. Se quiser, me avisa que vejo as melhores opções para você!",
   f3: "{cliente}, muito obrigado pela atenção e pelo contato!\n\nCaso não dê certo viajar agora, sem problemas: estamos sempre à disposição por aqui quando decidir vir.\n\nAcompanhe nosso perfil no Instagram para ficar por dentro dos parques e promoções exclusivas: {instagram}\n\nUm abraço e até a próxima!",
+};
+
+const formatarMoedaInput = (valorDigitado) => {
+  const apenasNumeros = String(valorDigitado || "").replace(/\D/g, "");
+  if (!apenasNumeros || parseInt(apenasNumeros, 10) === 0) return "";
+  const valorFloat = parseFloat(apenasNumeros) / 100;
+  return valorFloat.toLocaleString("pt-BR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+};
+
+const converterMoedaParaFloat = (valorStr) => {
+  if (!valorStr) return 0;
+  const limpo = String(valorStr).replace(/\./g, "").replace(",", ".");
+  return parseFloat(limpo) || 0;
+};
+
+const sugerirLucroDoRegime = (orc, regimeObj) => {
+  if (!orc || !regimeObj) return "";
+
+  // 1. Se já existir fechamento anterior salvo com lucro
+  if (orc.fechamento?.lucroFechado && orc.fechamento?.regimeNome === regimeObj.nome) {
+    return orc.fechamento.lucroFechado;
+  }
+
+  // 2. Se veio da aba Especial, já possui lucro calculado no regime
+  if (regimeObj.lucro && converterMoedaParaFloat(regimeObj.lucro) > 0) {
+    return regimeObj.lucro;
+  }
+
+  // 3. Se teve Mark-up divisor aplicado na geração (Individual ou Excursões)
+  const markupPerc = parseFloat(orc.markupAplicado || "0") || 0;
+  const valorVendaNum = converterMoedaParaFloat(regimeObj.valor);
+  if (markupPerc > 0 && valorVendaNum > 0) {
+    const descontoPerc = parseFloat(orc.descontoAplicado?.valor || "0") || 0;
+    const valorSemDesconto = descontoPerc > 0 && descontoPerc < 100
+      ? valorVendaNum / (1 - descontoPerc / 100)
+      : valorVendaNum;
+    const custoOriginal = valorSemDesconto * (1 - markupPerc / 100);
+    const lucroEstimado = Math.max(valorVendaNum - custoOriginal, 0);
+    if (lucroEstimado > 0) {
+      return lucroEstimado.toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+  }
+
+  return "";
 };
 
 export default function GestaoOrcamentos() {
@@ -54,12 +104,13 @@ export default function GestaoOrcamentos() {
   // Paginação
   const [paginaAtual, setPaginaAtual] = useState(1);
 
-  // Modal Fechamento de Venda
+  // Modal Fechamento de Venda (com Lucro)
   const [modalVendaConfig, setModalVendaConfig] = useState({
     aberto: false,
     orcamento: null,
     regimeSelecionado: "",
     valorFechado: "",
+    lucroFechado: "",
   });
 
   // Modal Customizado Alerta/Confirmação
@@ -258,7 +309,6 @@ export default function GestaoOrcamentos() {
     const insta = configFollowUp.instagram || "@caldasnovasviagem";
     const linkVitrine = `${typeof window !== "undefined" ? window.location.origin : ""}/o/${orc.id}`;
 
-    // Substituição das tags dinâmicas
     const mensagemFinal = template
       .replace(/\{cliente\}|\{NOME\}/gi, primeiroNome)
       .replace(/\{hotel\}/gi, hotelNome)
@@ -266,12 +316,10 @@ export default function GestaoOrcamentos() {
       .replace(/\{instagram\}/gi, insta)
       .replace(/\{link\}/gi, linkVitrine);
 
-    // Abre WhatsApp Web / App
     const numeroFormatado = zapTratado.startsWith("55") ? zapTratado : `55${zapTratado}`;
     const urlZap = `https://wa.me/${numeroFormatado}?text=${encodeURIComponent(mensagemFinal)}`;
     window.open(urlZap, "_blank");
 
-    // Grava no Firestore e atualiza o estado local
     try {
       const docRef = doc(db, "orcamentos", orc.id);
       const updates = {
@@ -299,22 +347,46 @@ export default function GestaoOrcamentos() {
     }
   };
 
-  // Gestão de Venda Fechada
+  // Gestão de Venda Fechada (Abertura para novo fechamento ou edição de valores)
   const abrirModalFechamentoVenda = (orc) => {
     const regimesDisponiveis = orc.regimes || [];
-    const primeiroRegime = regimesDisponiveis[0] || {};
-    
+    const regimeSalvo = orc.fechamento?.regimeNome
+      ? regimesDisponiveis.find((r) => r.nome === orc.fechamento.regimeNome)
+      : null;
+    const regimeInicial = regimeSalvo || regimesDisponiveis[0] || {};
+    const lucroSugerido = orc.fechamento?.lucroFechado !== undefined
+      ? orc.fechamento.lucroFechado
+      : sugerirLucroDoRegime(orc, regimeInicial);
+
     setModalVendaConfig({
       aberto: true,
       orcamento: orc,
-      regimeSelecionado: primeiroRegime.nome || "Café da Manhã",
-      valorFechado: primeiroRegime.valor || "",
+      regimeSelecionado: orc.fechamento?.regimeNome || regimeInicial.nome || "Pacote Fechado Geral",
+      valorFechado: orc.fechamento?.valorFechado || regimeInicial.valor || "",
+      lucroFechado: lucroSugerido,
     });
   };
 
   const salvarFechamentoVenda = async () => {
-    const { orcamento, regimeSelecionado, valorFechado } = modalVendaConfig;
+    const { orcamento, regimeSelecionado, valorFechado, lucroFechado } = modalVendaConfig;
     if (!orcamento?.id) return;
+
+    const totalNum = converterMoedaParaFloat(valorFechado);
+    const lucroNum = converterMoedaParaFloat(lucroFechado);
+    const custoNum = Math.max(totalNum - lucroNum, 0);
+
+    const valorFechadoFormatado = totalNum > 0
+      ? totalNum.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : valorFechado.trim() || "0,00";
+
+    const lucroFechadoFormatado = lucroNum > 0
+      ? lucroNum.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : "0,00";
+
+    const custoFechadoFormatado = custoNum.toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
 
     try {
       const docRef = doc(db, "orcamentos", orcamento.id);
@@ -322,7 +394,12 @@ export default function GestaoOrcamentos() {
         vendaFechada: true,
         fechamento: {
           regimeNome: regimeSelecionado,
-          valorFechado: valorFechado,
+          valorFechado: valorFechadoFormatado,
+          lucroFechado: lucroFechadoFormatado,
+          custoFechado: custoFechadoFormatado,
+          valorFechadoNum: totalNum,
+          lucroFechadoNum: lucroNum,
+          custoFechadoNum: custoNum,
           fechadoEm: serverTimestamp(),
           fechadoPor: agencia?.nomeUsuario || agencia?.nome || "Gestor",
         },
@@ -336,8 +413,14 @@ export default function GestaoOrcamentos() {
         )
       );
 
-      setModalVendaConfig({ aberto: false, orcamento: null, regimeSelecionado: "", valorFechado: "" });
-      abrirAlerta("Parabéns!", "Venda marcada como fechada com sucesso!");
+      setModalVendaConfig({
+        aberto: false,
+        orcamento: null,
+        regimeSelecionado: "",
+        valorFechado: "",
+        lucroFechado: "",
+      });
+      abrirAlerta("Venda Registrada!", "Venda e lucro gravados com sucesso!");
     } catch (err) {
       console.error("Erro ao registrar venda fechada:", err);
       abrirAlerta("Erro", "Não foi possível registrar o fechamento desta venda.");
@@ -511,11 +594,24 @@ export default function GestaoOrcamentos() {
   });
 
   const vendasFechadasFiltradas = orcamentosFiltrados.filter((o) => o.vendaFechada);
+
   const totalFaturadoFechado = vendasFechadasFiltradas.reduce((acc, o) => {
-    const valorStr = o.fechamento?.valorFechado || "";
-    const num = parseFloat(String(valorStr).replace(/\./g, "").replace(",", ".")) || 0;
+    const num = typeof o.fechamento?.valorFechadoNum === "number"
+      ? o.fechamento.valorFechadoNum
+      : converterMoedaParaFloat(o.fechamento?.valorFechado);
     return acc + num;
   }, 0);
+
+  const totalLucroFechado = vendasFechadasFiltradas.reduce((acc, o) => {
+    const num = typeof o.fechamento?.lucroFechadoNum === "number"
+      ? o.fechamento.lucroFechadoNum
+      : converterMoedaParaFloat(o.fechamento?.lucroFechado);
+    return acc + num;
+  }, 0);
+
+  const margemMediaPercentual = totalFaturadoFechado > 0
+    ? (totalLucroFechado / totalFaturadoFechado) * 100
+    : 0;
 
   const ticketMedioFechado = vendasFechadasFiltradas.length > 0 
     ? totalFaturadoFechado / vendasFechadasFiltradas.length 
@@ -538,6 +634,12 @@ export default function GestaoOrcamentos() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
+
+  // Cálculos em tempo real dentro do Modal de Fechamento
+  const modalTotalNum = converterMoedaParaFloat(modalVendaConfig.valorFechado);
+  const modalLucroNum = converterMoedaParaFloat(modalVendaConfig.lucroFechado);
+  const modalCustoNum = Math.max(modalTotalNum - modalLucroNum, 0);
+  const modalMargemPerc = modalTotalNum > 0 ? (modalLucroNum / modalTotalNum) * 100 : 0;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 pb-16 font-sans relative">
@@ -581,10 +683,10 @@ export default function GestaoOrcamentos() {
       </header>
 
       <main className="max-w-6xl mx-auto p-4 md:p-6 mt-2 space-y-4">
-        {/* DASHBOARD EXECUTIVO */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* DASHBOARD EXECUTIVO (4 COLUNAS PARA GESTOR COM LUCRO REALIZADO) */}
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${ehGestor ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 bg-emerald-100 text-emerald-800 rounded-xl">
+            <div className="p-3 bg-emerald-100 text-emerald-800 rounded-xl shrink-0">
               <DollarSign className="w-6 h-6" />
             </div>
             <div>
@@ -597,8 +699,29 @@ export default function GestaoOrcamentos() {
             </div>
           </div>
 
+          {ehGestor && (
+            <div className="bg-white p-4 rounded-2xl border border-teal-200 shadow-sm flex items-center gap-3.5 ring-1 ring-teal-500/10">
+              <div className="p-3 bg-teal-100 text-teal-800 rounded-xl shrink-0">
+                <PiggyBank className="w-6 h-6" />
+              </div>
+              <div>
+                <span className="text-[11px] font-bold uppercase text-teal-700 block tracking-wider">
+                  Lucro Realizado
+                </span>
+                <p className="text-lg md:text-xl font-black text-teal-800">
+                  R$ {totalLucroFechado.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </p>
+                {totalFaturadoFechado > 0 && (
+                  <span className="text-[10px] font-bold text-teal-600 block">
+                    Margem média: {margemMediaPercentual.toFixed(1).replace(".", ",")}%
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 bg-blue-100 text-blue-800 rounded-xl">
+            <div className="p-3 bg-blue-100 text-blue-800 rounded-xl shrink-0">
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <div>
@@ -612,7 +735,7 @@ export default function GestaoOrcamentos() {
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 bg-amber-100 text-amber-800 rounded-xl">
+            <div className="p-3 bg-amber-100 text-amber-800 rounded-xl shrink-0">
               <TrendingUp className="w-6 h-6" />
             </div>
             <div>
@@ -817,10 +940,12 @@ export default function GestaoOrcamentos() {
 
                 const urlVitrine = `/o/${orc.id}`;
 
-                // Status dos follow-ups
                 const f1Feito = Boolean(orc.followUp1Enviado);
                 const f2Feito = Boolean(orc.followUp2Enviado);
                 const f3Feito = Boolean(orc.followUp3Enviado);
+
+                const lucroVendaStr = orc.fechamento?.lucroFechado || "";
+                const temLucroRegistrado = isFechado && converterMoedaParaFloat(lucroVendaStr) > 0;
 
                 return (
                   <div
@@ -949,114 +1074,137 @@ export default function GestaoOrcamentos() {
                       )}
                     </div>
 
-                    {/* AÇÕES RÁPIDAS & FOLLOW-UP INTELIGENTE */}
-                    <div className="flex flex-wrap items-center gap-2 border-t md:border-t-0 pt-3 md:pt-0 shrink-0 justify-end">
-                      {/* BOTÃO FECHAR VENDA / STATUS */}
-                      {isFechado ? (
+                    {/* COLUNA DIREITA: AÇÕES RÁPIDAS + ESPELHO DE LUCRO DA RESERVA */}
+                    <div className="flex flex-col items-end gap-2 border-t md:border-t-0 pt-3 md:pt-0 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 justify-end">
+                        {/* BOTÃO FECHAR VENDA / STATUS */}
+                        {isFechado ? (
+                          <button
+                            type="button"
+                            onClick={() => reabrirCotacao(orc)}
+                            className="flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs"
+                            title="Clique para reabrir este orçamento"
+                          >
+                            <Undo2 className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Fechado</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => abrirModalFechamentoVenda(orc)}
+                            className="flex items-center gap-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs"
+                            title="Marcar orçamento como venda concluída"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Fechar Venda</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() => reabrirCotacao(orc)}
-                          className="flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs"
-                          title="Clique para reabrir este orçamento"
+                          onClick={() => criarNovaCotacaoComDados(orc)}
+                          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition shadow active:scale-95"
+                          title="Fazer novo orçamento pré-carregando os dados deste cliente"
                         >
-                          <Undo2 className="w-3.5 h-3.5 text-emerald-700" />
-                          <span>Fechado</span>
+                          <PlusCircle className="w-4 h-4" />
+                          <span>Novo</span>
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => abrirModalFechamentoVenda(orc)}
-                          className="flex items-center gap-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl transition shadow-xs"
-                          title="Marcar orçamento como venda concluída"
+
+                        {/* ESTEIRA DE 3 BOTÕES COMPACTOS DE FOLLOW-UP */}
+                        {zapTratado && (
+                          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 px-1 flex items-center gap-0.5">
+                              <MessageCircle className="w-3 h-3 text-emerald-600" /> Zap:
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => dispararFollowUp(orc, 1)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs active:scale-95 ${
+                                f1Feito
+                                  ? "bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300"
+                                  : "bg-emerald-600 text-white hover:bg-emerald-700"
+                              }`}
+                              title={f1Feito ? `F1 já enviado em ${formatarDataHoraCriacao(orc.followUp1Em)} (clique para reenviar)` : "Enviar Follow-up 1: Proposta & Dúvidas"}
+                            >
+                              <span>1</span>
+                              {f1Feito && <Check className="w-3 h-3 text-emerald-700 stroke-[3]" />}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => dispararFollowUp(orc, 2)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs active:scale-95 ${
+                                f2Feito
+                                  ? "bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300"
+                                  : "bg-emerald-600 text-white hover:bg-emerald-700"
+                              }`}
+                              title={f2Feito ? `F2 já enviado em ${formatarDataHoraCriacao(orc.followUp2Em)} (clique para reenviar)` : "Enviar Follow-up 2: Oportunidades & Novas Ofertas"}
+                            >
+                              <span>2</span>
+                              {f2Feito && <Check className="w-3 h-3 text-emerald-700 stroke-[3]" />}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => dispararFollowUp(orc, 3)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs active:scale-95 ${
+                                f3Feito
+                                  ? "bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300"
+                                  : "bg-emerald-600 text-white hover:bg-emerald-700"
+                              }`}
+                              title={f3Feito ? `F3 já enviado em ${formatarDataHoraCriacao(orc.followUp3Em)} (clique para reenviar)` : "Enviar Follow-up 3: Encerramento com Instagram"}
+                            >
+                              <span>3</span>
+                              {f3Feito && <Check className="w-3 h-3 text-emerald-700 stroke-[3]" />}
+                            </button>
+                          </div>
+                        )}
+
+                        <Link
+                          href={urlVitrine}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-slate-700 hover:text-brand-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl transition"
+                          title="Abrir Vitrine"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Fechar Venda</span>
-                        </button>
-                      )}
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Vitrine</span>
+                        </Link>
 
-                      <button
-                        type="button"
-                        onClick={() => criarNovaCotacaoComDados(orc)}
-                        className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition shadow active:scale-95"
-                        title="Fazer novo orçamento pré-carregando os dados deste cliente"
-                      >
-                        <PlusCircle className="w-4 h-4" />
-                        <span>Novo</span>
-                      </button>
+                        {ehGestor && (
+                          <button
+                            onClick={() => excluirOrcamento(orc.id)}
+                            className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition"
+                            title="Excluir cotação"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
 
-                      {/* ESTEIRA DE 3 BOTÕES COMPACTOS DE FOLLOW-UP */}
-                      {zapTratado && (
-                        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                          <span className="text-[10px] font-bold uppercase text-slate-400 px-1 flex items-center gap-0.5">
-                            <MessageCircle className="w-3 h-3 text-emerald-600" /> Zap:
+                      {/* ESPELHO DO RESULTADO FINANCEIRO DENTRO DA RESERVA (GESTOR) */}
+                      {isFechado && ehGestor && (
+                        <div className="flex items-center gap-2 bg-teal-50/90 border border-teal-200 px-3 py-1.5 rounded-xl text-[11px] shadow-xs">
+                          <span className="text-slate-600">
+                            Venda: <strong className="text-slate-900">R$ {orc.fechamento?.valorFechado || "0,00"}</strong>
                           </span>
-
-                          {/* Follow-up 1 */}
+                          <span className="text-slate-300">|</span>
+                          <span className="text-teal-800 font-bold flex items-center gap-1">
+                            <PiggyBank className="w-3.5 h-3.5 text-teal-700" />
+                            Lucro: <strong className="text-teal-950 font-black">
+                              {temLucroRegistrado ? `+R$ ${lucroVendaStr}` : "R$ 0,00"}
+                            </strong>
+                          </span>
                           <button
                             type="button"
-                            onClick={() => dispararFollowUp(orc, 1)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs active:scale-95 ${
-                              f1Feito
-                                ? "bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300"
-                                : "bg-emerald-600 text-white hover:bg-emerald-700"
-                            }`}
-                            title={f1Feito ? `F1 já enviado em ${formatarDataHoraCriacao(orc.followUp1Em)} (clique para reenviar)` : "Enviar Follow-up 1: Proposta & Dúvidas"}
+                            onClick={() => abrirModalFechamentoVenda(orc)}
+                            className="ml-1 p-1 text-teal-700 hover:text-teal-950 hover:bg-teal-100 rounded-md transition"
+                            title="Editar valor fechado ou lucro desta venda"
                           >
-                            <span>1</span>
-                            {f1Feito && <Check className="w-3 h-3 text-emerald-700 stroke-[3]" />}
-                          </button>
-
-                          {/* Follow-up 2 */}
-                          <button
-                            type="button"
-                            onClick={() => dispararFollowUp(orc, 2)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs active:scale-95 ${
-                              f2Feito
-                                ? "bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300"
-                                : "bg-emerald-600 text-white hover:bg-emerald-700"
-                            }`}
-                            title={f2Feito ? `F2 já enviado em ${formatarDataHoraCriacao(orc.followUp2Em)} (clique para reenviar)` : "Enviar Follow-up 2: Oportunidades & Novas Ofertas"}
-                          >
-                            <span>2</span>
-                            {f2Feito && <Check className="w-3 h-3 text-emerald-700 stroke-[3]" />}
-                          </button>
-
-                          {/* Follow-up 3 */}
-                          <button
-                            type="button"
-                            onClick={() => dispararFollowUp(orc, 3)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs active:scale-95 ${
-                              f3Feito
-                                ? "bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300"
-                                : "bg-emerald-600 text-white hover:bg-emerald-700"
-                            }`}
-                            title={f3Feito ? `F3 já enviado em ${formatarDataHoraCriacao(orc.followUp3Em)} (clique para reenviar)` : "Enviar Follow-up 3: Encerramento com Instagram"}
-                          >
-                            <span>3</span>
-                            {f3Feito && <Check className="w-3 h-3 text-emerald-700 stroke-[3]" />}
+                            <Pencil className="w-3 h-3" />
                           </button>
                         </div>
-                      )}
-
-                      <Link
-                        href={urlVitrine}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 text-slate-700 hover:text-brand-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-bold px-3 py-2 rounded-xl transition"
-                        title="Abrir Vitrine"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Vitrine</span>
-                      </Link>
-
-                      {ehGestor && (
-                        <button
-                          onClick={() => excluirOrcamento(orc.id)}
-                          className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition"
-                          title="Excluir cotação"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       )}
                     </div>
                   </div>
@@ -1126,7 +1274,6 @@ export default function GestaoOrcamentos() {
             </div>
 
             <form onSubmit={salvarConfiguracoesAgencia} className="space-y-4">
-              {/* Instagram */}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <label className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5 mb-1">
                   <Instagram className="w-3.5 h-3.5 text-pink-600" />
@@ -1144,7 +1291,6 @@ export default function GestaoOrcamentos() {
                 </span>
               </div>
 
-              {/* Tags de Apoio */}
               <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] text-blue-900 space-y-1">
                 <strong>Tags dinâmicas disponíveis:</strong>
                 <div className="flex flex-wrap gap-1.5 pt-0.5 font-mono text-[10px]">
@@ -1156,7 +1302,6 @@ export default function GestaoOrcamentos() {
                 </div>
               </div>
 
-              {/* Follow-up 1 */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-800 uppercase">
@@ -1178,7 +1323,6 @@ export default function GestaoOrcamentos() {
                 />
               </div>
 
-              {/* Follow-up 2 */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-800 uppercase">
@@ -1200,7 +1344,6 @@ export default function GestaoOrcamentos() {
                 />
               </div>
 
-              {/* Follow-up 3 */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-800 uppercase">
@@ -1244,7 +1387,7 @@ export default function GestaoOrcamentos() {
         </div>
       )}
 
-      {/* MODAL PARA MARCAR VENDA FECHADA COM REGIME E VALOR */}
+      {/* MODAL PARA MARCAR VENDA FECHADA COM REGIME, VALOR TOTAL E LUCRO */}
       {modalVendaConfig.aberto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl border border-slate-100 space-y-4">
@@ -1274,10 +1417,15 @@ export default function GestaoOrcamentos() {
                     const regimeObj = (modalVendaConfig.orcamento?.regimes || []).find(
                       (r) => r.nome === novoRegime
                     );
+                    const lucroSugerido = regimeObj
+                      ? sugerirLucroDoRegime(modalVendaConfig.orcamento, regimeObj)
+                      : modalVendaConfig.lucroFechado;
+
                     setModalVendaConfig((prev) => ({
                       ...prev,
                       regimeSelecionado: novoRegime,
                       valorFechado: regimeObj?.valor || prev.valorFechado,
+                      lucroFechado: lucroSugerido,
                     }));
                   }}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-brand-900"
@@ -1288,28 +1436,61 @@ export default function GestaoOrcamentos() {
                     </option>
                   ))}
                   {(!modalVendaConfig.orcamento?.regimes || modalVendaConfig.orcamento.regimes.length === 0) && (
-                    <option value="Pacote Fechado">Pacote Fechado Geral</option>
+                    <option value="Pacote Fechado Geral">Pacote Fechado Geral</option>
                   )}
                 </select>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 uppercase block mb-1">
-                  Valor Total Fechado (R$)
-                </label>
-                <input
-                  type="text"
-                  value={modalVendaConfig.valorFechado}
-                  onChange={(e) =>
-                    setModalVendaConfig((prev) => ({
-                      ...prev,
-                      valorFechado: e.target.value,
-                    }))
-                  }
-                  placeholder="Ex: 540,00"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-sm font-extrabold text-slate-900 outline-none focus:ring-2 focus:ring-brand-900"
-                />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
+                    Valor Total (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={modalVendaConfig.valorFechado}
+                    onChange={(e) =>
+                      setModalVendaConfig((prev) => ({
+                        ...prev,
+                        valorFechado: formatarMoedaInput(e.target.value),
+                      }))
+                    }
+                    placeholder="0,00"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-sm font-extrabold text-slate-900 outline-none focus:ring-2 focus:ring-brand-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-teal-800 uppercase block mb-1">
+                    Lucro Venda (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={modalVendaConfig.lucroFechado}
+                    onChange={(e) =>
+                      setModalVendaConfig((prev) => ({
+                        ...prev,
+                        lucroFechado: formatarMoedaInput(e.target.value),
+                      }))
+                    }
+                    placeholder="0,00"
+                    className="w-full bg-teal-50/70 border border-teal-300 rounded-xl p-2.5 text-sm font-extrabold text-teal-950 outline-none focus:ring-2 focus:ring-teal-700"
+                  />
+                </div>
               </div>
+
+              {modalTotalNum > 0 && (
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500">
+                    Custo Net: <strong className="text-slate-700">R$ {modalCustoNum.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</strong>
+                  </span>
+                  <span className="text-teal-800 font-bold">
+                    Margem: {modalMargemPerc.toFixed(1).replace(".", ",")}%
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
@@ -1321,6 +1502,7 @@ export default function GestaoOrcamentos() {
                     orcamento: null,
                     regimeSelecionado: "",
                     valorFechado: "",
+                    lucroFechado: "",
                   })
                 }
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition"
