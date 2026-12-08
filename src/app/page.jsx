@@ -351,7 +351,7 @@ function GeradorOrcamentoConteudo() {
   // Estados Exclusivos da Aba Excursões
   const [excursaoAptosSelecionados, setExcursaoAptosSelecionados] = useState([]);
   const [excursaoRegime, setExcursaoRegime] = useState("");
-  const [excursaoValores, setExcursaoValores] = useState({}); // { "Nome do Apto": { single: "100,00", duplo: ... } }
+  const [excursaoValores, setExcursaoValores] = useState({});
 
   // Configuração Especial (Lucro e Parcelas por Regime)
   const [especialLucrosPorRegime, setEspecialLucrosPorRegime] = useState({});
@@ -663,7 +663,6 @@ function GeradorOrcamentoConteudo() {
     setRegimesValores({});
     setExcursaoValores({});
 
-    // Se o hotel não possui lista de tipos de apartamento cadastrados, cria uma entrada padrão para Excursões
     if (!hotel.tiposApto || hotel.tiposApto.length === 0) {
       setExcursaoAptosSelecionados(["Apartamento Padrão"]);
     } else {
@@ -815,7 +814,6 @@ function GeradorOrcamentoConteudo() {
     );
   };
 
-  // Alterna múltipla seleção de apartamentos na aba Excursões
   const toggleAptoExcursao = (nomeApto) => {
     setExcursaoAptosSelecionados((prev) =>
       prev.includes(nomeApto)
@@ -860,7 +858,6 @@ function GeradorOrcamentoConteudo() {
     setEspecialParcelasPorRegime((prev) => ({ ...prev, [regimeId]: valor }));
   };
 
-  // Retorna detalhamento completo: valor digitado, lucro/desconto e total final
   const obterDetalhamentoRegime = (valorOriginalStr, considerarMarkup = false) => {
     if (!valorOriginalStr || valorOriginalStr.trim() === "" || valorOriginalStr === "0,00") {
       return null;
@@ -874,7 +871,6 @@ function GeradorOrcamentoConteudo() {
     let valorLucro = 0;
     let valorDesconto = 0;
 
-    // 1. Mark-up divisor (por dentro): ValorBase / (1 - markup/100)
     if (considerarMarkup) {
       const markupPerc = Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99);
       if (markupPerc > 0) {
@@ -884,7 +880,6 @@ function GeradorOrcamentoConteudo() {
       }
     }
 
-    // 2. Desconto percentual (%)
     const taxaPerc = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
     if (taxaPerc > 0) {
       const antesDesc = valorAtual;
@@ -917,7 +912,6 @@ function GeradorOrcamentoConteudo() {
     return det ? det.valorFinalFormatado : "";
   };
 
-  // Cálculo de valor final com lucro e parcelamento (Entrada = Lucro)
   const calcularDetalhesParcelaEspecial = (valorBaseStr, regimeId) => {
     if (!valorBaseStr || valorBaseStr.trim() === "" || valorBaseStr === "0,00") return null;
 
@@ -1338,7 +1332,6 @@ function GeradorOrcamentoConteudo() {
       };
     });
 
-    // Monta estrutura de regimes/valores para Individual, Especial ou Excursões
     let regimesFiltradosGravar = [];
     let excursoesEstruturadas = null;
 
@@ -1922,8 +1915,7 @@ function GeradorOrcamentoConteudo() {
               {/* ================= CORPO DA ABA EXCURSÕES ================= */}
               {abaAtiva === "excursoes" && (
                 <div className="space-y-4">
-                  {/* REGIME DE PENSÃO + MARK-UP + DESCONTO */}
-                  <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+                  <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2.5">
                     <div>
                       <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
                         Regime de Pensão *
@@ -1943,91 +1935,83 @@ function GeradorOrcamentoConteudo() {
                       </select>
                     </div>
 
-                    {/* MARK-UP E DESCONTO */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
-                      {/* MARK-UP */}
-                      <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 p-2.5 rounded-xl">
-                        <div className="flex items-center gap-1.5">
-                          <Percent className="w-4 h-4 text-amber-700 shrink-0" />
-                          <div>
-                            <span className="text-xs font-bold text-amber-950 uppercase tracking-wide block leading-none">
-                              Mark-up:
-                            </span>
-                            <span className="text-[10px] text-amber-800 font-medium">
-                              Divisor (%)
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
-                            <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1.5 flex items-center justify-center">
-                              %
-                            </span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              placeholder="0"
-                              value={markupPercentual}
-                              onChange={(e) => {
-                                const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
-                                setMarkupPercentual(valorNumerico);
-                              }}
-                              className="w-14 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
-                            />
-                          </div>
-
-                          {markupPercentual !== "" && (
-                            <button
-                              type="button"
-                              onClick={() => setMarkupPercentual("")}
-                              className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1.5 rounded-lg transition"
-                              title="Limpar mark-up"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
+                    {/* MARK-UP (LINHA 1) */}
+                    <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
+                      <div className="flex items-center gap-2">
+                        <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                        <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                          Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
+                        </span>
                       </div>
 
-                      {/* DESCONTO */}
-                      <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 p-2.5 rounded-xl">
-                        <div className="flex items-center gap-1.5">
-                          <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
-                          <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
-                            Desconto:
+                      <div className="flex items-center gap-1.5">
+                        <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
+                          <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                            %
                           </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="0"
+                            value={markupPercentual}
+                            onChange={(e) => {
+                              const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
+                              setMarkupPercentual(valorNumerico);
+                            }}
+                            className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
+                          />
                         </div>
-                        
-                        <div className="flex items-center gap-1.5">
-                          <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
-                            <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1.5 flex items-center justify-center">
-                              %
-                            </span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              placeholder="0"
-                              value={descontoPercentual}
-                              onChange={(e) => {
-                                const valorNumerico = e.target.value.replace(/\D/g, "");
-                                setDescontoPercentual(valorNumerico);
-                              }}
-                              className="w-14 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
-                            />
-                          </div>
 
-                          {descontoPercentual !== "" && (
-                            <button
-                              type="button"
-                              onClick={() => setDescontoPercentual("")}
-                              className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1.5 rounded-lg transition"
-                              title="Limpar desconto"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                        {markupPercentual !== "" && (
+                          <button
+                            type="button"
+                            onClick={() => setMarkupPercentual("")}
+                            className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                            title="Limpar mark-up"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* DESCONTO (LINHA 2) */}
+                    <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
+                      <div className="flex items-center gap-2">
+                        <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                          Desconto:
+                        </span>
+                      </div>
+                      
+                      <div className="flex items-center gap-1.5">
+                        <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
+                          <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                            %
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="0"
+                            value={descontoPercentual}
+                            onChange={(e) => {
+                              const valorNumerico = e.target.value.replace(/\D/g, "");
+                              setDescontoPercentual(valorNumerico);
+                            }}
+                            className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                          />
                         </div>
+
+                        {descontoPercentual !== "" && (
+                          <button
+                            type="button"
+                            onClick={() => setDescontoPercentual("")}
+                            className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                            title="Limpar desconto"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2204,7 +2188,7 @@ function GeradorOrcamentoConteudo() {
                       </div>
 
                       <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-                        <div className="border-b border-slate-100 pb-3 space-y-2.5">
+                        <div className="border-b border-slate-100 pb-3 space-y-2">
                           <div className="flex items-center justify-between">
                             <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
                               Regimes de Pensão e Valores (R$)
@@ -2216,93 +2200,86 @@ function GeradorOrcamentoConteudo() {
                             )}
                           </div>
 
-                          {/* BLOCO MARK-UP (APENAS INDIVIDUAL) + DESCONTO */}
-                          <div className={`grid grid-cols-1 ${abaAtiva === "individual" ? "sm:grid-cols-2" : ""} gap-2.5`}>
-                            {abaAtiva === "individual" && (
-                              <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 p-2.5 rounded-xl">
-                                <div className="flex items-center gap-1.5">
-                                  <Percent className="w-4 h-4 text-amber-700 shrink-0" />
-                                  <div>
-                                    <span className="text-xs font-bold text-amber-950 uppercase tracking-wide block leading-none">
-                                      Mark-up:
-                                    </span>
-                                    <span className="text-[10px] text-amber-800 font-medium">
-                                      Divisor (%)
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-1.5">
-                                  <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
-                                    <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1.5 flex items-center justify-center">
-                                      %
-                                    </span>
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      placeholder="0"
-                                      value={markupPercentual}
-                                      onChange={(e) => {
-                                        const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
-                                        setMarkupPercentual(valorNumerico);
-                                      }}
-                                      className="w-14 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
-                                      title="Margem financeira por dentro: Valor / (1 - %)"
-                                    />
-                                  </div>
-
-                                  {markupPercentual !== "" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setMarkupPercentual("")}
-                                      className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1.5 rounded-lg transition"
-                                      title="Limpar mark-up"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-
-                            {/* DESCONTO (%) */}
-                            <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 p-2.5 rounded-xl">
-                              <div className="flex items-center gap-1.5">
-                                <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
-                                <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
-                                  Desconto:
+                          {/* MARK-UP (LINHA 1 - APENAS INDIVIDUAL) */}
+                          {abaAtiva === "individual" && (
+                            <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
+                              <div className="flex items-center gap-2">
+                                <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                                <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                                  Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
                                 </span>
                               </div>
-                              
+
                               <div className="flex items-center gap-1.5">
-                                <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
-                                  <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1.5 flex items-center justify-center">
+                                <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
+                                  <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
                                     %
                                   </span>
                                   <input
                                     type="text"
                                     inputMode="numeric"
                                     placeholder="0"
-                                    value={descontoPercentual}
+                                    value={markupPercentual}
                                     onChange={(e) => {
-                                      const valorNumerico = e.target.value.replace(/\D/g, "");
-                                      setDescontoPercentual(valorNumerico);
+                                      const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
+                                      setMarkupPercentual(valorNumerico);
                                     }}
-                                    className="w-14 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                                    className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
+                                    title="Margem financeira por dentro: Valor / (1 - %)"
                                   />
                                 </div>
 
-                                {descontoPercentual !== "" && (
+                                {markupPercentual !== "" && (
                                   <button
                                     type="button"
-                                    onClick={() => setDescontoPercentual("")}
-                                    className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1.5 rounded-lg transition"
-                                    title="Limpar desconto"
+                                    onClick={() => setMarkupPercentual("")}
+                                    className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                                    title="Limpar mark-up"
                                   >
                                     <X className="w-3.5 h-3.5" />
                                   </button>
                                 )}
                               </div>
+                            </div>
+                          )}
+
+                          {/* DESCONTO (LINHA 2) */}
+                          <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
+                            <div className="flex items-center gap-2">
+                              <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                              <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                                Desconto:
+                              </span>
+                            </div>
+                            
+                            <div className="flex items-center gap-1.5">
+                              <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
+                                <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                                  %
+                                </span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder="0"
+                                  value={descontoPercentual}
+                                  onChange={(e) => {
+                                    const valorNumerico = e.target.value.replace(/\D/g, "");
+                                    setDescontoPercentual(valorNumerico);
+                                  }}
+                                  className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                                />
+                              </div>
+
+                              {descontoPercentual !== "" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDescontoPercentual("")}
+                                  className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                                  title="Limpar desconto"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
