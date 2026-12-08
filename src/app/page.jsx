@@ -805,34 +805,61 @@ function GeradorOrcamentoConteudo() {
     setEspecialParcelasPorRegime((prev) => ({ ...prev, [regimeId]: valor }));
   };
 
-  // Aplica Mark-up divisor financeiro (apenas na aba individual) e depois o Desconto (%)
-  const calcularValorFinalRegime = (valorOriginalStr, considerarMarkup = false) => {
+  // Retorna detalhamento completo: valor digitado, lucro/desconto e total final
+  const obterDetalhamentoRegime = (valorOriginalStr, considerarMarkup = false) => {
     if (!valorOriginalStr || valorOriginalStr.trim() === "" || valorOriginalStr === "0,00") {
-      return "";
+      return null;
     }
 
     const valorLimpo = String(valorOriginalStr).replace(/\./g, "").replace(",", ".");
-    let valorNum = parseFloat(valorLimpo);
-    if (isNaN(valorNum) || valorNum <= 0) return "";
+    const valorBase = parseFloat(valorLimpo);
+    if (isNaN(valorBase) || valorBase <= 0) return null;
 
-    // 1. Mark-up divisor (por dentro): Custo / (1 - markup/100) -> Ex: 1000 / 0.90 = 1.111,11
+    let valorAtual = valorBase;
+    let valorLucro = 0;
+    let valorDesconto = 0;
+
+    // 1. Mark-up divisor (por dentro): ValorBase / (1 - markup/100)
     if (considerarMarkup) {
       const markupPerc = Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99);
       if (markupPerc > 0) {
-        valorNum = valorNum / (1 - markupPerc / 100);
+        const comMarkup = valorBase / (1 - markupPerc / 100);
+        valorLucro = comMarkup - valorBase;
+        valorAtual = comMarkup;
       }
     }
 
     // 2. Desconto percentual (%)
     const taxaPerc = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
     if (taxaPerc > 0) {
-      valorNum = valorNum * (1 - taxaPerc / 100);
+      const antesDesc = valorAtual;
+      valorAtual = antesDesc * (1 - taxaPerc / 100);
+      valorDesconto = antesDesc - valorAtual;
     }
 
-    return valorNum.toLocaleString("pt-BR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+    const formatar = (n) =>
+      n.toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+
+    return {
+      valorBase,
+      valorBaseFormatado: formatar(valorBase),
+      valorLucro,
+      valorLucroFormatado: formatar(valorLucro),
+      valorDesconto,
+      valorDescontoFormatado: formatar(valorDesconto),
+      diferencaLiquida: valorAtual - valorBase,
+      diferencaLiquidaFormatada: formatar(Math.abs(valorAtual - valorBase)),
+      valorFinal: valorAtual,
+      valorFinalFormatado: formatar(valorAtual),
+    };
+  };
+
+  const calcularValorFinalRegime = (valorOriginalStr, considerarMarkup = false) => {
+    const det = obterDetalhamentoRegime(valorOriginalStr, considerarMarkup);
+    return det ? det.valorFinalFormatado : "";
   };
 
   // Cálculo de valor final com lucro e parcelamento (Entrada = Lucro)
@@ -842,21 +869,15 @@ function GeradorOrcamentoConteudo() {
     const baseNum = parseFloat(String(valorBaseStr).replace(/\./g, "").replace(",", ".")) || 0;
     if (baseNum <= 0) return null;
 
-    // Lucro específico do regime (a entrada SEMPRE será este lucro)
     const lucroStr = especialLucrosPorRegime[regimeId] || "";
     const lucroNum = parseFloat(String(lucroStr || "0").replace(/\./g, "").replace(",", ".")) || 0;
 
-    // Total do pacote = Custo + Lucro
     const totalComLucro = baseNum + lucroNum;
-
-    // Entrada = Lucro
     const entradaNum = lucroNum;
 
-    // Parcelas no cartão
     const parcelasInformadas = especialParcelasPorRegime[regimeId];
     const qtdParcelasNum = Math.max(parseInt(parcelasInformadas !== undefined && parcelasInformadas !== "" ? parcelasInformadas : "10", 10) || 1, 1);
 
-    // Saldo a parcelar no cartão = Total - Entrada = Custo
     const saldoNoCartao = baseNum;
     const valorParcela = saldoNoCartao / qtdParcelasNum;
 
@@ -873,6 +894,7 @@ function GeradorOrcamentoConteudo() {
   };
 
   const temDescontoAtivo = Boolean((parseInt(descontoPercentual, 10) || 0) > 0);
+  const temMarkupAtivo = Boolean((parseInt(markupPercentual, 10) || 0) > 0);
 
   const executarLimpeza = () => {
     setClienteNome("");
@@ -1101,6 +1123,7 @@ function GeradorOrcamentoConteudo() {
             }
           }
         } else {
+          // Na aba individual, imprime apenas o Valor Total final
           const valorFinal = calcularValorFinalRegime(regimesValores[reg.id], true);
           texto += `*${reg.label}:*\nR$ ${valorFinal}\n\n`;
         }
@@ -1652,7 +1675,7 @@ function GeradorOrcamentoConteudo() {
             )}
           </div>
 
-          {/* ================= DATAS (COMUM PARA AS DUAS ABAS) ================= */}
+          {/* ================= DATAS ================= */}
           <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
             <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-2 flex items-center gap-1.5">
               <CalendarIcon className="w-4 h-4 text-brand-700" />
@@ -1776,7 +1799,6 @@ function GeradorOrcamentoConteudo() {
 
                           {/* BLOCO MARK-UP (APENAS INDIVIDUAL) + DESCONTO */}
                           <div className={`grid grid-cols-1 ${abaAtiva === "individual" ? "sm:grid-cols-2" : ""} gap-2.5`}>
-                            {/* MARK-UP FINANCEIRO (EXCLUSIVO ABA INDIVIDUAL) */}
                             {abaAtiva === "individual" && (
                               <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 p-2.5 rounded-xl">
                                 <div className="flex items-center gap-1.5">
@@ -1880,6 +1902,8 @@ function GeradorOrcamentoConteudo() {
                           const valorAtual = regimesValores[reg.id] || "";
                           const valorComDesc = calcularValorFinalRegime(valorAtual, false);
                           const detEsp = abaAtiva === "especial" && valorComDesc ? calcularDetalhesParcelaEspecial(valorComDesc, reg.id) : null;
+                          const detIndiv = abaAtiva === "individual" ? obterDetalhamentoRegime(valorAtual, true) : null;
+
                           const lucroRegimeAtual = especialLucrosPorRegime[reg.id] || "";
                           const parcelasRegimeAtual = especialParcelasPorRegime[reg.id] !== undefined ? especialParcelasPorRegime[reg.id] : "10";
 
@@ -1954,6 +1978,31 @@ function GeradorOrcamentoConteudo() {
                                   </div>
                                 )}
                               </div>
+
+                              {/* DEMONSTRATIVO DE MARK-UP / DESCONTO NA ABA INDIVIDUAL */}
+                              {detIndiv && (temMarkupAtivo || temDescontoAtivo) && (
+                                <div className="sm:ml-32 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <span className="text-slate-600">
+                                    Valor: <strong className="text-slate-800">R$ {detIndiv.valorBaseFormatado}</strong>
+                                  </span>
+
+                                  {detIndiv.valorLucro > 0 && (
+                                    <span className="text-amber-800 font-semibold">
+                                      Lucro: <strong className="text-amber-900">+R$ {detIndiv.valorLucroFormatado}</strong>
+                                    </span>
+                                  )}
+
+                                  {detIndiv.valorDesconto > 0 && (
+                                    <span className="text-emerald-700 font-semibold">
+                                      Desconto: <strong className="text-emerald-800">-R$ {detIndiv.valorDescontoFormatado}</strong>
+                                    </span>
+                                  )}
+
+                                  <span className="text-slate-900 font-extrabold bg-white px-2 py-0.5 rounded border border-slate-300">
+                                    Total: R$ {detIndiv.valorFinalFormatado}
+                                  </span>
+                                </div>
+                              )}
 
                               {/* RESUMO LIMPO DO CÁLCULO NO MODO ESPECIAL */}
                               {detEsp && (
