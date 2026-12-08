@@ -14,7 +14,8 @@ import {
   FileText, 
   Pencil, 
   X, 
-  CalendarDays 
+  CalendarDays,
+  CopyPlus
 } from "lucide-react";
 
 export default function AdminMaster() {
@@ -39,6 +40,7 @@ export default function AdminMaster() {
   const [senhaAgencia, setSenhaAgencia] = useState("");
   const [cadastur, setCadastur] = useState("");
   const [permiteTarifario, setPermiteTarifario] = useState(false);
+  const [clonarDeAgenciaId, setClonarDeAgenciaId] = useState("");
 
   const [mostrarSenhas, setMostrarSenhas] = useState(false);
 
@@ -85,7 +87,16 @@ export default function AdminMaster() {
 
       const data = await res.json();
       if (res.ok && data.ok) {
-        setAgencias(data.agencias || []);
+        const lista = data.agencias || [];
+        setAgencias(lista);
+
+        // Pré-seleciona a conta matriz (cnviagem) como origem padrão para clonagem
+        const contaMatriz = lista.find(
+          (a) => a.usuario?.toLowerCase() === "cnviagem" || a.nome?.toLowerCase().includes("caldas novas viagens")
+        );
+        if (contaMatriz && !agenciaEditandoId) {
+          setClonarDeAgenciaId(contaMatriz.id);
+        }
       } else {
         alert(data.message || "Erro ao carregar agências.");
       }
@@ -104,6 +115,7 @@ export default function AdminMaster() {
     setSenhaAgencia(ag.senha || "");
     setCadastur(ag.cadastur || "");
     setPermiteTarifario(Boolean(ag.permiteTarifario));
+    setClonarDeAgenciaId("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -115,6 +127,11 @@ export default function AdminMaster() {
     setSenhaAgencia("");
     setCadastur("");
     setPermiteTarifario(false);
+
+    const contaMatriz = agencias.find(
+      (a) => a.usuario?.toLowerCase() === "cnviagem" || a.nome?.toLowerCase().includes("caldas novas viagens")
+    );
+    setClonarDeAgenciaId(contaMatriz ? contaMatriz.id : "");
   };
 
   // Guardar (criar ou atualizar) via API interna
@@ -156,12 +173,19 @@ export default function AdminMaster() {
             "Content-Type": "application/json",
             "x-admin-master-key": senhaMasterSalva,
           },
-          body: JSON.stringify(dados),
+          body: JSON.stringify({
+            ...dados,
+            clonarDeAgenciaId: clonarDeAgenciaId || null,
+          }),
         });
 
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.message);
-        alert("Agência cadastrada com sucesso!");
+        
+        const msgExtra = data.hoteisClonados > 0 
+          ? `\n${data.hoteisClonados} hotel(is) copiado(s) com sucesso para a nova conta!` 
+          : "";
+        alert(`Agência cadastrada com sucesso!${msgExtra}`);
       }
 
       cancelarEdicao();
@@ -267,7 +291,6 @@ export default function AdminMaster() {
           autoComplete="off" 
           className="bg-white max-w-sm w-full rounded-2xl shadow-xl p-6"
         >
-          {/* Honeypot: Campos invisíveis para desviar o autocompletar do Chrome */}
           <input type="text" name="fake_user_to_block_chrome" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" />
           <input type="password" name="fake_password_to_block_chrome" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" />
 
@@ -448,6 +471,31 @@ export default function AdminMaster() {
               />
             </div>
 
+            {/* CLONAR HOTÉIS DE OUTRA CONTA (APENAS NA CRIAÇÃO) */}
+            {!agenciaEditandoId && agencias.length > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                <label className="text-xs font-bold text-slate-700 uppercase block mb-1 flex items-center gap-1">
+                  <CopyPlus className="w-3.5 h-3.5 text-emerald-700" />
+                  Copiar Hotéis Cadastrados
+                </label>
+                <select
+                  value={clonarDeAgenciaId}
+                  onChange={(e) => setClonarDeAgenciaId(e.target.value)}
+                  className="w-full bg-emerald-50/70 border border-emerald-300 text-slate-800 rounded-lg p-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-emerald-900"
+                >
+                  <option value="">-- Não copiar (Conta zerada) --</option>
+                  {agencias.map((ag) => (
+                    <option key={ag.id} value={ag.id}>
+                      Copiar de: {ag.nome} ({ag.usuario})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-500 mt-1 leading-tight">
+                  Cria cópias independentes dos hotéis (fotos, vídeos, parques e aptos) para a nova empresa sem misturar as contas.
+                </p>
+              </div>
+            )}
+
             {/* SELEÇÃO DO TIPO DE ORÇAMENTO */}
             <div className="pt-2 border-t border-slate-100">
               <label className="text-xs font-bold text-slate-700 uppercase block mb-1.5 flex items-center gap-1">
@@ -569,7 +617,6 @@ export default function AdminMaster() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-slate-900">{ag.nome}</span>
                       
-                      {/* Status Ativo/Bloqueado */}
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           ag.status === "ativo"
@@ -580,7 +627,6 @@ export default function AdminMaster() {
                         {ag.status === "ativo" ? "Ativo" : "Bloqueado"}
                       </span>
 
-                      {/* Alternador Rápido de Modo */}
                       <button
                         type="button"
                         onClick={() => alternarModoTarifario(ag)}
