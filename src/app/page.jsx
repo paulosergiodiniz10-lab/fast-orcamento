@@ -1120,7 +1120,13 @@ function GeradorOrcamentoConteudo() {
     let texto = "";
 
     if (clienteNome.trim()) {
-      texto += `Olá, *${clienteNome.trim().toUpperCase()}*! Segue seu orçamento:\n\n`;
+      if (abaAtiva === "excursoes") {
+        texto += `Olá! *${clienteNome.trim().toUpperCase()}*! Segue orçamento para sua Excursão:\n\n`;
+      } else {
+        texto += `Olá, *${clienteNome.trim().toUpperCase()}*! Segue seu orçamento:\n\n`;
+      }
+    } else if (abaAtiva === "excursoes") {
+      texto += `Olá! Segue orçamento para sua Excursão:\n\n`;
     }
 
     texto += `*${hotelSelecionado.nome.toUpperCase()}*\n`;
