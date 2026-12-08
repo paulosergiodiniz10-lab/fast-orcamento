@@ -32,7 +32,7 @@ export async function GET(req) {
   }
 }
 
-// 2. CRIAR NOVA AGÊNCIA
+// 2. CRIAR NOVA AGÊNCIA (COM CLONAGEM ISOLADA DE HOTÉIS)
 export async function POST(req) {
   if (!autenticacaoValida(req)) {
     return NextResponse.json({ ok: false, message: "Acesso não autorizado." }, { status: 401 });
@@ -41,6 +41,7 @@ export async function POST(req) {
   try {
     const adminDb = getAdminDb();
     const body = await req.json();
+
     const docRef = await adminDb.collection("agencias").add({
       nome: body.nome || "",
       usuario: body.usuario || "",
@@ -52,7 +53,57 @@ export async function POST(req) {
       criadoEm: FieldValue.serverTimestamp(),
     });
 
-    return NextResponse.json({ ok: true, id: docRef.id });
+    const novaAgenciaId = docRef.id;
+    let hoteisClonados = 0;
+
+    // Clona os hotéis da agência matriz para a nova agência mantendo contas 100% independentes
+    if (body.clonarDeAgenciaId) {
+      const snapHoteis = await adminDb
+        .collection("hoteis")
+        .where("agenciaId", "==", body.clonarDeAgenciaId)
+        .get();
+
+      for (const hotelDoc of snapHoteis.docs) {
+        const dadosHotel = hotelDoc.data();
+
+        // Cria o novo documento do hotel vinculado exclusivamente à nova agência
+        const novoHotelRef = await adminDb.collection("hoteis").add({
+          ...dadosHotel,
+          agenciaId: novaAgenciaId,
+          criadoEm: FieldValue.serverTimestamp(),
+        });
+
+        // Clona subcoleção de tarifas (se existir)
+        const snapTarifas = await hotelDoc.ref.collection("tarifas").get();
+        if (!snapTarifas.empty) {
+          const batchTarifas = adminDb.batch();
+          snapTarifas.forEach((tarifaDoc) => {
+            const novaTarifaRef = novoHotelRef.collection("tarifas").doc();
+            batchTarifas.set(novaTarifaRef, tarifaDoc.data());
+          });
+          await batchTarifas.commit();
+        }
+
+        // Clona subcoleção de configurações / regras de crianças (se existir)
+        const snapConfigs = await hotelDoc.ref.collection("configuracoes").get();
+        if (!snapConfigs.empty) {
+          const batchConfigs = adminDb.batch();
+          snapConfigs.forEach((configDoc) => {
+            const novaConfigRef = novoHotelRef.collection("configuracoes").doc(configDoc.id);
+            batchConfigs.set(novaConfigRef, configDoc.data());
+          });
+          await batchConfigs.commit();
+        }
+
+        hoteisClonados++;
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      id: novaAgenciaId,
+      hoteisClonados,
+    });
   } catch (err) {
     console.error("Erro ao criar agência:", err);
     return NextResponse.json({ ok: false, message: "Erro ao cadastrar agência." }, { status: 500 });
