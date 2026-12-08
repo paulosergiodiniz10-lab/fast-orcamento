@@ -7,7 +7,7 @@ import {
   Loader2, Hotel, LogOut, BedDouble, Baby, User, Phone, FileText,
   Users, Plus, Trash2, CopyPlus, RotateCcw, AlertCircle, HelpCircle,
   Send, Calendar as CalendarIcon, ChevronLeft, ChevronRight, X, MapPin,
-  Tag, UserPlus, Eye, EyeOff, Ban, CheckCircle2, Pencil, Sparkles, CreditCard
+  Tag, UserPlus, Eye, EyeOff, Ban, CheckCircle2, Pencil, Sparkles, Percent
 } from "lucide-react";
 import Link from "next/link";
 import { db } from "../lib/firebase";
@@ -340,6 +340,7 @@ function GeradorOrcamentoConteudo() {
   const [tarifasHotelAtivo, setTarifasHotelAtivo] = useState([]);
   const [regrasCriancasHotel, setRegrasCriancasHotel] = useState({});
   const [alertaTarifario, setAlertaTarifario] = useState("");
+  const [markupPercentual, setMarkupPercentual] = useState("");
   const [descontoPercentual, setDescontoPercentual] = useState("");
 
   const [apartamentosGrupo, setApartamentosGrupo] = useState([
@@ -804,26 +805,31 @@ function GeradorOrcamentoConteudo() {
     setEspecialParcelasPorRegime((prev) => ({ ...prev, [regimeId]: valor }));
   };
 
-  const calcularValorComDesconto = (valorOriginalStr) => {
+  // Aplica Mark-up divisor financeiro (apenas na aba individual) e depois o Desconto (%)
+  const calcularValorFinalRegime = (valorOriginalStr, considerarMarkup = false) => {
     if (!valorOriginalStr || valorOriginalStr.trim() === "" || valorOriginalStr === "0,00") {
       return "";
     }
 
     const valorLimpo = String(valorOriginalStr).replace(/\./g, "").replace(",", ".");
-    const valorNum = parseFloat(valorLimpo);
+    let valorNum = parseFloat(valorLimpo);
     if (isNaN(valorNum) || valorNum <= 0) return "";
 
-    const taxaPerc = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
-    if (taxaPerc <= 0) {
-      return valorNum.toLocaleString("pt-BR", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
+    // 1. Mark-up divisor (por dentro): Custo / (1 - markup/100) -> Ex: 1000 / 0.90 = 1.111,11
+    if (considerarMarkup) {
+      const markupPerc = Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99);
+      if (markupPerc > 0) {
+        valorNum = valorNum / (1 - markupPerc / 100);
+      }
     }
 
-    const valorFinal = valorNum * (1 - taxaPerc / 100);
+    // 2. Desconto percentual (%)
+    const taxaPerc = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
+    if (taxaPerc > 0) {
+      valorNum = valorNum * (1 - taxaPerc / 100);
+    }
 
-    return valorFinal.toLocaleString("pt-BR", {
+    return valorNum.toLocaleString("pt-BR", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
@@ -891,6 +897,7 @@ function GeradorOrcamentoConteudo() {
     setRegimesValores({});
     setEspecialLucrosPorRegime({});
     setEspecialParcelasPorRegime({});
+    setMarkupPercentual("");
     setDescontoPercentual("");
     setAlertaTarifario("");
     setApartamentosGrupo([
@@ -1079,7 +1086,7 @@ function GeradorOrcamentoConteudo() {
         }
 
         if (abaAtiva === "especial") {
-          const valorComDesconto = calcularValorComDesconto(regimesValores[reg.id]);
+          const valorComDesconto = calcularValorFinalRegime(regimesValores[reg.id], false);
           const det = calcularDetalhesParcelaEspecial(valorComDesconto, reg.id);
           if (det) {
             texto += `*${reg.label}:*\nR$ ${det.valorTotalFormatado}\n`;
@@ -1094,8 +1101,8 @@ function GeradorOrcamentoConteudo() {
             }
           }
         } else {
-          const valorComDesconto = calcularValorComDesconto(regimesValores[reg.id]);
-          texto += `*${reg.label}:*\nR$ ${valorComDesconto}\n\n`;
+          const valorFinal = calcularValorFinalRegime(regimesValores[reg.id], true);
+          texto += `*${reg.label}:*\nR$ ${valorFinal}\n\n`;
         }
       });
     } else {
@@ -1118,7 +1125,7 @@ function GeradorOrcamentoConteudo() {
             if (reg.id === "all_inclusive") {
               temAllInclusiveCotado = true;
             }
-            const valorComDesconto = calcularValorComDesconto(ap.valores[reg.id]);
+            const valorComDesconto = calcularValorFinalRegime(ap.valores[reg.id], false);
             texto += `${reg.label}\nR$ ${valorComDesconto}\n\n`;
           });
         } else {
@@ -1191,7 +1198,7 @@ function GeradorOrcamentoConteudo() {
     const apartamentosTratados = apartamentosGrupo.map((ap) => {
       const valoresComDesconto = {};
       Object.keys(ap.valores || {}).forEach((k) => {
-        valoresComDesconto[k] = calcularValorComDesconto(ap.valores[k]);
+        valoresComDesconto[k] = calcularValorFinalRegime(ap.valores[k], false);
       });
 
       return {
@@ -1205,7 +1212,8 @@ function GeradorOrcamentoConteudo() {
       const val = regimesValores[r.id];
       return val && val.trim() !== "" && val.trim() !== "0,00" && val.trim() !== "0";
     }).map((r) => {
-      const valorBaseCalc = calcularValorComDesconto(regimesValores[r.id]);
+      const isIndividual = abaAtiva === "individual";
+      const valorBaseCalc = calcularValorFinalRegime(regimesValores[r.id], isIndividual);
       const objReg = {
         id: r.id,
         nome: r.label,
@@ -1231,6 +1239,9 @@ function GeradorOrcamentoConteudo() {
     });
 
     const taxaPercNum = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
+    const markupPercNum = abaAtiva === "individual"
+      ? Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99)
+      : 0;
 
     const dadosOrcamento = {
       agenciaId: agencia?.id || "avulso",
@@ -1283,6 +1294,7 @@ function GeradorOrcamentoConteudo() {
       apartamentosGrupo: abaAtiva === "grupos" ? apartamentosTratados : null,
       formaPagamento,
       aptosRestantes,
+      markupAplicado: markupPercNum > 0 ? String(markupPercNum) : null,
       descontoAplicado: taxaPercNum > 0 ? { tipo: "porcentagem", valor: String(taxaPercNum) } : null,
       criadoEm: serverTimestamp(),
     };
@@ -1750,7 +1762,7 @@ function GeradorOrcamentoConteudo() {
                       </div>
 
                       <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-                        <div className="border-b border-slate-100 pb-3 space-y-2">
+                        <div className="border-b border-slate-100 pb-3 space-y-2.5">
                           <div className="flex items-center justify-between">
                             <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
                               Regimes de Pensão e Valores (R$)
@@ -1762,42 +1774,94 @@ function GeradorOrcamentoConteudo() {
                             )}
                           </div>
 
-                          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 bg-emerald-50/90 border border-emerald-300 p-2.5 rounded-xl">
-                            <div className="flex items-center gap-2">
-                              <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
-                              <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
-                                Desconto:
-                              </span>
-                            </div>
-                            
-                            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                              <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
-                                <span className="bg-emerald-600 text-white text-xs font-black px-3 py-2 flex items-center justify-center">
-                                  %
-                                </span>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  placeholder="0"
-                                  value={descontoPercentual}
-                                  onChange={(e) => {
-                                    const valorNumerico = e.target.value.replace(/\D/g, "");
-                                    setDescontoPercentual(valorNumerico);
-                                  }}
-                                  className="w-20 bg-white py-1.5 px-3 text-sm text-center font-bold text-emerald-950 outline-none"
-                                />
-                              </div>
+                          {/* BLOCO MARK-UP (APENAS INDIVIDUAL) + DESCONTO */}
+                          <div className={`grid grid-cols-1 ${abaAtiva === "individual" ? "sm:grid-cols-2" : ""} gap-2.5`}>
+                            {/* MARK-UP FINANCEIRO (EXCLUSIVO ABA INDIVIDUAL) */}
+                            {abaAtiva === "individual" && (
+                              <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 p-2.5 rounded-xl">
+                                <div className="flex items-center gap-1.5">
+                                  <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                                  <div>
+                                    <span className="text-xs font-bold text-amber-950 uppercase tracking-wide block leading-none">
+                                      Mark-up:
+                                    </span>
+                                    <span className="text-[10px] text-amber-800 font-medium">
+                                      Divisor (%)
+                                    </span>
+                                  </div>
+                                </div>
 
-                              {descontoPercentual !== "" && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDescontoPercentual("")}
-                                  className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 px-2.5 py-1.5 rounded-lg transition"
-                                  title="Limpar desconto"
-                                >
-                                  Limpar
-                                </button>
-                              )}
+                                <div className="flex items-center gap-1.5">
+                                  <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
+                                    <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1.5 flex items-center justify-center">
+                                      %
+                                    </span>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      placeholder="0"
+                                      value={markupPercentual}
+                                      onChange={(e) => {
+                                        const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
+                                        setMarkupPercentual(valorNumerico);
+                                      }}
+                                      className="w-14 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
+                                      title="Margem financeira por dentro: Valor / (1 - %)"
+                                    />
+                                  </div>
+
+                                  {markupPercentual !== "" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setMarkupPercentual("")}
+                                      className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1.5 rounded-lg transition"
+                                      title="Limpar mark-up"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* DESCONTO (%) */}
+                            <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 p-2.5 rounded-xl">
+                              <div className="flex items-center gap-1.5">
+                                <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                                <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                                  Desconto:
+                                </span>
+                              </div>
+                              
+                              <div className="flex items-center gap-1.5">
+                                <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
+                                  <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1.5 flex items-center justify-center">
+                                    %
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    placeholder="0"
+                                    value={descontoPercentual}
+                                    onChange={(e) => {
+                                      const valorNumerico = e.target.value.replace(/\D/g, "");
+                                      setDescontoPercentual(valorNumerico);
+                                    }}
+                                    className="w-14 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                                  />
+                                </div>
+
+                                {descontoPercentual !== "" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDescontoPercentual("")}
+                                    className="text-xs font-bold text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1.5 rounded-lg transition"
+                                    title="Limpar desconto"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1814,7 +1878,7 @@ function GeradorOrcamentoConteudo() {
 
                         {REGIMES_OPCOES.map((reg) => {
                           const valorAtual = regimesValores[reg.id] || "";
-                          const valorComDesc = calcularValorComDesconto(valorAtual);
+                          const valorComDesc = calcularValorFinalRegime(valorAtual, false);
                           const detEsp = abaAtiva === "especial" && valorComDesc ? calcularDetalhesParcelaEspecial(valorComDesc, reg.id) : null;
                           const lucroRegimeAtual = especialLucrosPorRegime[reg.id] || "";
                           const parcelasRegimeAtual = especialParcelasPorRegime[reg.id] !== undefined ? especialParcelasPorRegime[reg.id] : "10";
