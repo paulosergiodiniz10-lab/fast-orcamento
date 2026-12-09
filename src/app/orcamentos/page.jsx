@@ -6,7 +6,8 @@ import {
   Loader2, Calendar, Users, Trash2, RefreshCw, X, PlusCircle, 
   Clock, ChevronLeft, ChevronRight, HelpCircle, AlertCircle,
   Copy, Check, UserCheck, DollarSign, CheckCircle2,
-  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil, Lock, FileSpreadsheet
+  TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil, Lock, FileSpreadsheet,
+  Hotel, Bus
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -85,6 +86,9 @@ export default function GestaoOrcamentos() {
   const [colaboradores, setColaboradores] = useState([]);
   const [carregando, setCarregando] = useState(true);
 
+  // Aba Principal de Fluxo: "pacotes" (Individual, Grupos, Especial) | "excursoes"
+  const [abaCategoria, setAbaCategoria] = useState("pacotes");
+
   const [copiadoId, setCopiadoId] = useState(null);
 
   const [configFollowUp, setConfigFollowUp] = useState({
@@ -120,7 +124,7 @@ export default function GestaoOrcamentos() {
   // Modal Customizado Alerta/Confirmação/Bloqueio
   const [modalConfig, setModalConfig] = useState({
     aberto: false,
-    tipo: "confirm", // "confirm" | "alert" | "restrito"
+    tipo: "confirm",
     titulo: "",
     mensagem: "",
     onConfirm: null,
@@ -279,6 +283,11 @@ export default function GestaoOrcamentos() {
     } finally {
       setCarregando(false);
     }
+  };
+
+  const trocarAbaCategoria = (novaAba) => {
+    setAbaCategoria(novaAba);
+    setPaginaAtual(1);
   };
 
   const limparFiltros = () => {
@@ -516,6 +525,9 @@ export default function GestaoOrcamentos() {
 
   const formatarHospedesLimpo = (orc) => {
     if (!orc) return "";
+    if (orc.tipoOrcamento === "excursoes") {
+      return orc.hospedes || "Excursão Rodoviária / Grupo";
+    }
     const isGrupo = orc.tipoOrcamento === "grupos" || (orc.apartamentosGrupo && orc.apartamentosGrupo.length > 0);
     if (isGrupo) {
       return orc.hospedes || `Grupo (${orc.apartamentosGrupo?.length || 0} aptos)`;
@@ -554,8 +566,17 @@ export default function GestaoOrcamentos() {
     setTimeout(() => setCopiadoId(null), 2000);
   };
 
-  // Filtragem dos orçamentos
-  const orcamentosFiltrados = orcamentos.filter((o) => {
+  // Separação por categoria (Pacotes & Reservas vs. Excursões)
+  const ehOrcamentoExcursao = (o) =>
+    o.tipoOrcamento === "excursoes" || Boolean(o.excursoesDados);
+
+  const orcamentosPacotes = orcamentos.filter((o) => !ehOrcamentoExcursao(o));
+  const orcamentosExcursoes = orcamentos.filter((o) => ehOrcamentoExcursao(o));
+
+  const basePorAba = abaCategoria === "excursoes" ? orcamentosExcursoes : orcamentosPacotes;
+
+  // Filtragem dos orçamentos dentro da aba selecionada
+  const orcamentosFiltrados = basePorAba.filter((o) => {
     const termo = buscaGeral.toLowerCase();
     const idCurto = o.id.slice(0, 6).toLowerCase();
     const nomeCliente = (o.clienteNome || "").toLowerCase();
@@ -655,7 +676,7 @@ export default function GestaoOrcamentos() {
     : 0;
 
   // =========================================================================
-  // EXPORTAÇÃO EXCEL COLORIDO ESTILIZADO DE ACORDO COM OS FILTROS ATIVOS
+  // EXPORTAÇÃO EXCEL COLORIDO ESTILIZADO (RESPEITA ABA E FILTROS ATIVOS)
   // =========================================================================
   const exportarParaExcelColorido = () => {
     if (orcamentosFiltrados.length === 0) {
@@ -676,14 +697,16 @@ export default function GestaoOrcamentos() {
       "0"
     )}-${String(agora.getDate()).padStart(2, "0")}`;
 
-    // Descrição legível dos filtros aplicados
-    const resumoFiltros = [];
+    const nomeCategoriaAba = abaCategoria === "excursoes" ? "EXCURSÕES" : "PACOTES E RESERVAS";
+    const slugCategoriaArquivo = abaCategoria === "excursoes" ? "Excursoes" : "Pacotes_Reservas";
+
+    const resumoFiltros = [`Aba: ${nomeCategoriaAba}`];
     if (filtroPeriodo !== "todos") resumoFiltros.push(`Período: ${filtroPeriodo.toUpperCase()}`);
     if (filtroColaborador !== "todos") resumoFiltros.push(`Vendedor: ${filtroColaborador}`);
     if (filtroStatusVenda !== "todos") resumoFiltros.push(`Status: ${filtroStatusVenda === "fechado" ? "Vendas Fechadas" : "Em Aberto"}`);
     if (filtroCheckin) resumoFiltros.push(`Check-in: ${filtroCheckin}`);
     if (buscaGeral) resumoFiltros.push(`Busca: "${buscaGeral}"`);
-    const textoFiltros = resumoFiltros.length > 0 ? resumoFiltros.join(" | ") : "Todos os registros (Sem filtro)";
+    const textoFiltros = resumoFiltros.join(" | ");
 
     const fmtMoeda = (v) =>
       Number(v || 0).toLocaleString("pt-BR", {
@@ -698,7 +721,7 @@ export default function GestaoOrcamentos() {
       .map((orc, index) => {
         const isFechado = Boolean(orc.vendaFechada);
         const bgLinha = isFechado
-          ? "#ecfdf5" // Verde bem claro para vendas fechadas
+          ? "#ecfdf5"
           : index % 2 === 0
           ? "#ffffff"
           : "#f8fafc";
@@ -785,7 +808,7 @@ export default function GestaoOrcamentos() {
           <x:ExcelWorkbook>
             <x:ExcelWorksheets>
               <x:ExcelWorksheet>
-                <x:Name>Relatório Cotações</x:Name>
+                <x:Name>${escaparHtml(nomeCategoriaAba)}</x:Name>
                 <x:WorksheetOptions>
                   <x:DisplayGridlines/>
                 </x:WorksheetOptions>
@@ -797,10 +820,9 @@ export default function GestaoOrcamentos() {
       </head>
       <body style="font-family: Arial, Helvetica, sans-serif;">
         <table>
-          <!-- TÍTULO PRINCIPAL -->
           <tr>
             <td colspan="${totalColunas}" style="background-color: #064e3b; color: #ffffff; font-size: 16pt; font-weight: bold; padding: 12px 14px; border: 1px solid #064e3b;">
-              RELATÓRIO DE COTAÇÕES E RESULTADOS • ${escaparHtml((agencia?.nome || "FAST ORÇAMENTO").toUpperCase())}
+              RELATÓRIO DE COTAÇÕES (${escaparHtml(nomeCategoriaAba)}) • ${escaparHtml((agencia?.nome || "FAST ORÇAMENTO").toUpperCase())}
             </td>
           </tr>
           <tr>
@@ -810,7 +832,6 @@ export default function GestaoOrcamentos() {
           </tr>
           <tr><td colspan="${totalColunas}" style="height: 10px;"></td></tr>
 
-          <!-- BLOCO RESUMO EXECUTIVO -->
           <tr>
             <td colspan="3" style="background-color: #059669; color: #ffffff; font-weight: bold; padding: 8px; border: 1px solid #047857; text-align: center;">VENDAS FECHADAS</td>
             ${
@@ -833,7 +854,6 @@ export default function GestaoOrcamentos() {
           </tr>
           <tr><td colspan="${totalColunas}" style="height: 12px;"></td></tr>
 
-          <!-- CABEÇALHO DA TABELA -->
           <tr style="background-color: #064e3b; color: #ffffff; font-weight: bold; font-size: 10pt; text-align: center;">
             <th style="border: 1px solid #022c22; padding: 8px;">ID</th>
             <th style="border: 1px solid #022c22; padding: 8px;">DATA / HORA</th>
@@ -858,13 +878,11 @@ export default function GestaoOrcamentos() {
             <th style="border: 1px solid #022c22; padding: 8px;">FOLLOW-UP</th>
           </tr>
 
-          <!-- LINHAS DOS DADOS -->
           ${linhasHtml}
 
-          <!-- RODAPÉ DE TOTAIS -->
           <tr style="background-color: #0f172a; color: #ffffff; font-weight: bold; font-size: 11pt;">
             <td colspan="11" style="border: 1px solid #0f172a; padding: 9px 12px; text-align: right;">
-              TOTAIS CONSOLIDADOS DO FILTRO (${vendasFechadasFiltradas.length} venda(s) fechada(s)):
+              TOTAIS CONSOLIDADOS (${escaparHtml(nomeCategoriaAba)} • ${vendasFechadasFiltradas.length} venda(s) fechada(s)):
             </td>
             <td style="border: 1px solid #0f172a; padding: 9px 8px; text-align: right; background-color: #047857; color: #ffffff;">
               ${fmtMoeda(totalFaturadoFechado)}
@@ -894,7 +912,7 @@ export default function GestaoOrcamentos() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Relatorio_Cotacoes_${dataArquivoStr}.xls`;
+    link.download = `Relatorio_${slugCategoriaArquivo}_${dataArquivoStr}.xls`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -948,7 +966,7 @@ export default function GestaoOrcamentos() {
             onClick={exportarParaExcelColorido}
             disabled={carregando || orcamentosFiltrados.length === 0}
             className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg text-white transition flex items-center gap-1.5 text-xs font-bold shadow-sm active:scale-95"
-            title="Exportar planilha Excel colorida com os filtros selecionados"
+            title="Exportar planilha Excel colorida da aba e filtros selecionados"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
             <span>Exportar Excel</span>
@@ -977,7 +995,54 @@ export default function GestaoOrcamentos() {
       </header>
 
       <main className="max-w-6xl mx-auto p-4 md:p-6 mt-2 space-y-4">
-        {/* DASHBOARD EXECUTIVO (4 COLUNAS PARA GESTOR COM LUCRO REALIZADO) */}
+        {/* NAVEGAÇÃO ESTRATÉGICA EM 2 ABAS: PACOTES & RESERVAS vs EXCURSÕES */}
+        <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => trocarAbaCategoria("pacotes")}
+            className={`py-3 px-4 rounded-xl text-xs md:text-sm font-extrabold transition flex items-center justify-center gap-2 ${
+              abaCategoria === "pacotes"
+                ? "bg-brand-900 text-white shadow-md"
+                : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            <Hotel className={`w-4 h-4 ${abaCategoria === "pacotes" ? "text-emerald-300" : "text-brand-700"}`} />
+            <span>Pacotes &amp; Reservas</span>
+            <span
+              className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                abaCategoria === "pacotes"
+                  ? "bg-brand-800 text-emerald-200 border border-brand-700"
+                  : "bg-slate-200 text-slate-700"
+              }`}
+            >
+              {orcamentosPacotes.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => trocarAbaCategoria("excursoes")}
+            className={`py-3 px-4 rounded-xl text-xs md:text-sm font-extrabold transition flex items-center justify-center gap-2 ${
+              abaCategoria === "excursoes"
+                ? "bg-blue-700 text-white shadow-md"
+                : "bg-slate-50 text-slate-600 hover:bg-blue-50/60 hover:text-blue-900"
+            }`}
+          >
+            <Bus className={`w-4 h-4 ${abaCategoria === "excursoes" ? "text-blue-200" : "text-blue-700"}`} />
+            <span>Excursões</span>
+            <span
+              className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                abaCategoria === "excursoes"
+                  ? "bg-blue-800 text-blue-100 border border-blue-600"
+                  : "bg-blue-100 text-blue-800"
+              }`}
+            >
+              {orcamentosExcursoes.length}
+            </span>
+          </button>
+        </div>
+
+        {/* DASHBOARD EXECUTIVO (ISOLADO POR ABA E FILTROS) */}
         <div className={`grid grid-cols-1 sm:grid-cols-2 ${ehGestor ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
             <div className="p-3 bg-emerald-100 text-emerald-800 rounded-xl shrink-0">
@@ -1194,7 +1259,7 @@ export default function GestaoOrcamentos() {
             </div>
 
             <div className="text-xs text-slate-500 font-medium">
-              Mostrando <strong className="text-slate-800">{orcamentosFiltrados.length}</strong> cotação(ões) • Total Geral: <strong className="text-slate-800">{orcamentos.length}</strong>
+              Mostrando <strong className="text-slate-800">{orcamentosFiltrados.length}</strong> de <strong className="text-slate-800">{basePorAba.length}</strong> em {abaCategoria === "excursoes" ? "Excursões" : "Pacotes & Reservas"}
             </div>
           </div>
         </div>
@@ -1208,15 +1273,17 @@ export default function GestaoOrcamentos() {
         ) : orcamentosFiltrados.length === 0 ? (
           <div className="bg-white p-12 rounded-2xl text-center border border-slate-200 shadow-sm">
             <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-            <h3 className="text-base font-semibold text-slate-700">Nenhum orçamento encontrado</h3>
+            <h3 className="text-base font-semibold text-slate-700">
+              Nenhum orçamento encontrado em {abaCategoria === "excursoes" ? "Excursões" : "Pacotes & Reservas"}
+            </h3>
             <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto mb-5">
-              Tente alterar os termos da busca ou limpe os filtros.
+              Tente alterar os termos da busca, trocar de aba ou limpar os filtros.
             </p>
             <button
               onClick={limparFiltros}
               className="inline-flex items-center gap-2 bg-brand-900 hover:bg-brand-950 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow transition"
             >
-              Mostrar Todos os Orçamentos
+              Limpar Filtros
             </button>
           </div>
         ) : (
@@ -1225,6 +1292,7 @@ export default function GestaoOrcamentos() {
               {orcamentosPaginados.map((orc) => {
                 const idCurto = orc.id.slice(0, 6).toUpperCase();
                 const zapTratado = (orc.clienteWhatsapp || "").replace(/\D/g, "");
+                const isExcursao = ehOrcamentoExcursao(orc);
                 const isGrupo = orc.tipoOrcamento === "grupos" || (orc.apartamentosGrupo && orc.apartamentosGrupo.length > 0);
                 const isFechado = Boolean(orc.vendaFechada);
 
@@ -1265,11 +1333,21 @@ export default function GestaoOrcamentos() {
                           </span>
                         )}
 
-                        {isGrupo ? (
+                        {isExcursao ? (
+                          <span className="bg-blue-100 text-blue-900 border border-blue-300 text-[10px] font-extrabold px-2 py-0.5 rounded-md flex items-center gap-1">
+                            <Bus className="w-3 h-3 text-blue-700" /> Excursão
+                          </span>
+                        ) : isGrupo ? (
                           <span className="bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
                             Grupo ({orc.apartamentosGrupo?.length || 0} aptos)
                           </span>
-                        ) : orc.acomodacaoEscolhida && (
+                        ) : orc.tipoOrcamento === "especial" ? (
+                          <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                            Especial
+                          </span>
+                        ) : null}
+
+                        {!isGrupo && orc.acomodacaoEscolhida && (
                           <span className="bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">
                             {orc.acomodacaoEscolhida}
                           </span>
@@ -1337,7 +1415,7 @@ export default function GestaoOrcamentos() {
 
                         <div>
                           <strong className="text-slate-800 block text-[11px]">
-                            {isGrupo ? "Estrutura:" : "Hóspedes:"}
+                            {isExcursao ? "Modalidade:" : isGrupo ? "Estrutura:" : "Hóspedes:"}
                           </strong>
                           <span className="flex items-center gap-1">
                             <Users className="w-3.5 h-3.5 text-brand-700" />
@@ -1371,7 +1449,6 @@ export default function GestaoOrcamentos() {
                     {/* COLUNA DIREITA: AÇÕES RÁPIDAS + ESPELHO DE LUCRO DA RESERVA */}
                     <div className="flex flex-col items-end gap-2 border-t md:border-t-0 pt-3 md:pt-0 shrink-0">
                       <div className="flex flex-wrap items-center gap-2 justify-end">
-                        {/* BOTÃO FECHAR VENDA / STATUS (BLOQUEADO PARA EQUIPE APÓS FECHAR) */}
                         {isFechado ? (
                           ehGestor ? (
                             <button
@@ -1416,7 +1493,6 @@ export default function GestaoOrcamentos() {
                           <span>Novo</span>
                         </button>
 
-                        {/* ESTEIRA DE 3 BOTÕES COMPACTOS DE FOLLOW-UP */}
                         {zapTratado && (
                           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
                             <span className="text-[10px] font-bold uppercase text-slate-400 px-1 flex items-center gap-0.5">
@@ -1714,7 +1790,7 @@ export default function GestaoOrcamentos() {
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-bold text-slate-700 uppercase block mb-1">
-                  Regime Fechado
+                  Regime / Opção Fechada
                 </label>
                 <select
                   value={modalVendaConfig.regimeSelecionado}
