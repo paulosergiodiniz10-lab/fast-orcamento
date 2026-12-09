@@ -15,7 +15,8 @@
     "firebase-admin": "^12.0.0",
     "lucide-react": "^0.428.0",
     "clsx": "^2.1.1",
-    "tailwind-merge": "^2.5.2"
+    "tailwind-merge": "^2.5.2",
+    "xlsx-js-style": "^1.2.0"
   },
   "devDependencies": {
     "tailwindcss": "^3.4.1",
