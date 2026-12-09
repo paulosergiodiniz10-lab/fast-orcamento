@@ -388,8 +388,13 @@ function GeradorOrcamentoConteudo() {
   const [especialLucrosPorRegime, setEspecialLucrosPorRegime] = useState({});
   const [especialParcelasPorRegime, setEspecialParcelasPorRegime] = useState({});
 
+  // Mark-up e Desconto (Individual / Excursões / Especial)
   const [markupPercentual, setMarkupPercentual] = useState("");
   const [descontoPercentual, setDescontoPercentual] = useState("");
+
+  // Mark-up e Desconto ISOLADOS da aba Grupos
+  const [grupoMarkupPercentual, setGrupoMarkupPercentual] = useState("");
+  const [grupoDescontoPercentual, setGrupoDescontoPercentual] = useState("");
 
   const [apartamentosGrupo, setApartamentosGrupo] = useState([
     {
@@ -929,6 +934,7 @@ function GeradorOrcamentoConteudo() {
     setEspecialParcelasPorRegime((prev) => ({ ...prev, [regimeId]: valor }));
   };
 
+  // Cálculo padrão (Individual / Excursões / Especial)
   const obterDetalhamentoRegime = (valorOriginalStr, considerarMarkup = false) => {
     if (!valorOriginalStr || valorOriginalStr.trim() === "" || valorOriginalStr === "0,00") {
       return null;
@@ -983,6 +989,57 @@ function GeradorOrcamentoConteudo() {
     return det ? det.valorFinalFormatado : "";
   };
 
+  // Cálculo ISOLADO exclusivo da aba Grupos
+  const obterDetalhamentoGrupo = (valorOriginalStr) => {
+    if (!valorOriginalStr || valorOriginalStr.trim() === "" || valorOriginalStr === "0,00") {
+      return null;
+    }
+
+    const valorLimpo = String(valorOriginalStr).replace(/\./g, "").replace(",", ".");
+    const valorBase = parseFloat(valorLimpo);
+    if (isNaN(valorBase) || valorBase <= 0) return null;
+
+    let valorAtual = valorBase;
+    let valorLucro = 0;
+    let valorDesconto = 0;
+
+    const markupPerc = Math.min(Math.max(parseInt(grupoMarkupPercentual, 10) || 0, 0), 99);
+    if (markupPerc > 0) {
+      const comMarkup = valorBase / (1 - markupPerc / 100);
+      valorLucro = comMarkup - valorBase;
+      valorAtual = comMarkup;
+    }
+
+    const taxaPerc = Math.min(Math.max(parseInt(grupoDescontoPercentual, 10) || 0, 0), 100);
+    if (taxaPerc > 0) {
+      const antesDesc = valorAtual;
+      valorAtual = antesDesc * (1 - taxaPerc / 100);
+      valorDesconto = antesDesc - valorAtual;
+    }
+
+    const formatar = (n) =>
+      n.toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+
+    return {
+      valorBase,
+      valorBaseFormatado: formatar(valorBase),
+      valorLucro,
+      valorLucroFormatado: formatar(valorLucro),
+      valorDesconto,
+      valorDescontoFormatado: formatar(valorDesconto),
+      valorFinal: valorAtual,
+      valorFinalFormatado: formatar(valorAtual),
+    };
+  };
+
+  const calcularValorFinalGrupo = (valorOriginalStr) => {
+    const det = obterDetalhamentoGrupo(valorOriginalStr);
+    return det ? det.valorFinalFormatado : "";
+  };
+
   const calcularDetalhesParcelaEspecial = (valorBaseStr, regimeId) => {
     if (!valorBaseStr || valorBaseStr.trim() === "" || valorBaseStr === "0,00") return null;
 
@@ -1016,6 +1073,9 @@ function GeradorOrcamentoConteudo() {
   const temDescontoAtivo = Boolean((parseInt(descontoPercentual, 10) || 0) > 0);
   const temMarkupAtivo = Boolean((parseInt(markupPercentual, 10) || 0) > 0);
 
+  const temGrupoDescontoAtivo = Boolean((parseInt(grupoDescontoPercentual, 10) || 0) > 0);
+  const temGrupoMarkupAtivo = Boolean((parseInt(grupoMarkupPercentual, 10) || 0) > 0);
+
   const executarLimpeza = () => {
     setClienteNome("");
     setClienteWhatsapp("");
@@ -1041,6 +1101,8 @@ function GeradorOrcamentoConteudo() {
     setEspecialParcelasPorRegime({});
     setMarkupPercentual("");
     setDescontoPercentual("");
+    setGrupoMarkupPercentual("");
+    setGrupoDescontoPercentual("");
     setApartamentosGrupo([
       {
         id: Date.now(),
@@ -1269,7 +1331,6 @@ function GeradorOrcamentoConteudo() {
       }
       texto += `\n`;
 
-      // Parques em comum (não duplica se forem iguais!)
       const { parquesComuns, tituloComum } = analisarParquesComparativo(itensAtivos);
       if (parquesComuns.length > 0) {
         texto += `*${tituloComum}:*\n`;
@@ -1292,7 +1353,6 @@ function GeradorOrcamentoConteudo() {
         }
         texto += `\n`;
 
-        // Mostra apenas parques exclusivos deste hotel que não estavam no bloco comum
         const parquesExclusivos = (item.parquesMarcados || []).filter(
           (p) => !parquesComuns.includes(p)
         );
@@ -1351,7 +1411,6 @@ function GeradorOrcamentoConteudo() {
           });
         }
 
-        // Link exclusivo deste hotel
         const urlHotel = regSalvo?.urlCompleta || (typeof window !== "undefined" ? `${window.location.origin}/o/${gerarSlug(h.nome)}-...` : "");
         if (urlHotel) {
           const urlSemProtocolo = urlHotel.replace(/^https?:\/\//, "");
@@ -1392,7 +1451,7 @@ function GeradorOrcamentoConteudo() {
       return texto;
     }
 
-    // ==================== MODO HOTEL ÚNICO (PADRÃO ORIGINAL PRESERVADO) ====================
+    // ==================== MODO HOTEL ÚNICO ====================
     const hotelUnico = itemPrincipal.hotel;
     const parquesUnico = itemPrincipal.parquesMarcados || [];
     const aptoUnico = itemPrincipal.aptoSelecionado;
@@ -1495,6 +1554,7 @@ function GeradorOrcamentoConteudo() {
         texto += `\n`;
       });
     } else {
+      // MODO GRUPOS (usa exclusivamente calcularValorFinalGrupo isolado)
       apartamentosGrupo.forEach((ap) => {
         const descHosp = formatarDescricaoHospedes(ap.adultos, ap.criancas, ap.idadesCriancas);
         texto += `*${descHosp}*\n`;
@@ -1514,8 +1574,8 @@ function GeradorOrcamentoConteudo() {
             if (reg.id === "all_inclusive") {
               temAllInclusiveCotado = true;
             }
-            const valorComDesconto = calcularValorFinalRegime(ap.valores[reg.id], false);
-            texto += `${reg.label}\nR$ ${valorComDesconto}\n\n`;
+            const valorFinalGrupo = calcularValorFinalGrupo(ap.valores[reg.id]);
+            texto += `${reg.label}\nR$ ${valorFinalGrupo}\n\n`;
           });
         } else {
           texto += `_Valores sob consulta_\n\n`;
@@ -1527,7 +1587,8 @@ function GeradorOrcamentoConteudo() {
       texto += `🍽️ *All Inclusive Incluso no Pacote:*\n${hotelUnico.allInclusiveDescricao.trim()}\n\n`;
     }
 
-    if (temDescontoAtivo) {
+    const descontoVisivel = abaAtiva === "grupos" ? temGrupoDescontoAtivo : temDescontoAtivo;
+    if (descontoVisivel) {
       texto += `🔥 *Promoção especial com desconto exclusivo!*\n\n`;
     }
 
@@ -1575,21 +1636,27 @@ function GeradorOrcamentoConteudo() {
     }
 
     const apartamentosTratados = apartamentosGrupo.map((ap) => {
-      const valoresComDesconto = {};
+      const valoresComCalculoGrupo = {};
       Object.keys(ap.valores || {}).forEach((k) => {
-        valoresComDesconto[k] = calcularValorFinalRegime(ap.valores[k], false);
+        valoresComCalculoGrupo[k] = calcularValorFinalGrupo(ap.valores[k]);
       });
 
       return {
         ...ap,
-        valores: valoresComDesconto,
+        valores: valoresComCalculoGrupo,
         titulo: formatarDescricaoHospedes(ap.adultos, ap.criancas, ap.idadesCriancas),
       };
     });
 
-    const taxaPercNum = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
+    const taxaPercNum =
+      abaAtiva === "grupos"
+        ? Math.min(Math.max(parseInt(grupoDescontoPercentual, 10) || 0, 0), 100)
+        : Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
+
     const markupPercNum =
-      abaAtiva === "individual" || abaAtiva === "excursoes"
+      abaAtiva === "grupos"
+        ? Math.min(Math.max(parseInt(grupoMarkupPercentual, 10) || 0, 0), 99)
+        : abaAtiva === "individual" || abaAtiva === "excursoes"
         ? Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99)
         : 0;
 
@@ -2766,6 +2833,93 @@ function GeradorOrcamentoConteudo() {
           {/* ================= CORPO DA ABA GRUPOS ================= */}
           {abaAtiva === "grupos" && (
             <div className="space-y-3">
+              {/* MARK-UP E DESCONTO ISOLADOS DA ABA GRUPOS */}
+              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2">
+                <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                  Ajuste Financeiro do Grupo (R$)
+                </label>
+
+                {/* MARK-UP GRUPO */}
+                <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
+                  <div className="flex items-center gap-2">
+                    <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                      Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
+                      <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                        %
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={grupoMarkupPercentual}
+                        onChange={(e) => {
+                          const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
+                          setGrupoMarkupPercentual(valorNumerico);
+                        }}
+                        className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
+                      />
+                    </div>
+
+                    {grupoMarkupPercentual !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setGrupoMarkupPercentual("")}
+                        className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                        title="Limpar mark-up do grupo"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* DESCONTO GRUPO */}
+                <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
+                  <div className="flex items-center gap-2">
+                    <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                      Desconto:
+                    </span>
+                  </div>
+                  
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
+                      <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                        %
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={grupoDescontoPercentual}
+                        onChange={(e) => {
+                          const valorNumerico = e.target.value.replace(/\D/g, "");
+                          setGrupoDescontoPercentual(valorNumerico);
+                        }}
+                        className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                      />
+                    </div>
+
+                    {grupoDescontoPercentual !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setGrupoDescontoPercentual("")}
+                        className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                        title="Limpar desconto do grupo"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <BedDouble className="w-4 h-4 text-brand-700" />
@@ -2929,19 +3083,47 @@ function GeradorOrcamentoConteudo() {
                             <span className="text-[11px] font-bold uppercase text-slate-500 block">
                               Valores para este Apto (R$):
                             </span>
-                            {REGIMES_OPCOES.map((reg) => (
-                              <div key={reg.id} className="flex items-center gap-2">
-                                <span className="text-xs font-medium text-slate-700 w-36 truncate">{reg.label}</span>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  placeholder="0,00"
-                                  value={apto.valores[reg.id] || ""}
-                                  onChange={(e) => atualizarValorGrupo(index, reg.id, e.target.value)}
-                                  className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-1.5 text-xs text-slate-900 font-semibold focus:ring-1 focus:ring-brand-900 outline-none"
-                                />
-                              </div>
-                            ))}
+                            {REGIMES_OPCOES.map((reg) => {
+                              const valAptoReg = apto.valores[reg.id] || "";
+                              const detGrupo = obterDetalhamentoGrupo(valAptoReg);
+
+                              return (
+                                <div key={reg.id} className="space-y-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-medium text-slate-700 w-36 truncate">{reg.label}</span>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      placeholder="0,00"
+                                      value={valAptoReg}
+                                      onChange={(e) => atualizarValorGrupo(index, reg.id, e.target.value)}
+                                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-1.5 text-xs text-slate-900 font-semibold focus:ring-1 focus:ring-brand-900 outline-none"
+                                    />
+                                  </div>
+
+                                  {detGrupo && (temGrupoMarkupAtivo || temGrupoDescontoAtivo) && (
+                                    <div className="ml-36 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                      <span className="text-slate-600">
+                                        Base: <strong className="text-slate-800">R$ {detGrupo.valorBaseFormatado}</strong>
+                                      </span>
+                                      {detGrupo.valorLucro > 0 && (
+                                        <span className="text-amber-800 font-semibold">
+                                          Lucro: <strong className="text-amber-900">+R$ {detGrupo.valorLucroFormatado}</strong>
+                                        </span>
+                                      )}
+                                      {detGrupo.valorDesconto > 0 && (
+                                        <span className="text-emerald-700 font-semibold">
+                                          Desc.: <strong className="text-emerald-800">-R$ {detGrupo.valorDescontoFormatado}</strong>
+                                        </span>
+                                      )}
+                                      <span className="text-slate-900 font-extrabold bg-white px-1.5 py-0.5 rounded border border-slate-300">
+                                        Total: R$ {detGrupo.valorFinalFormatado}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       )}
