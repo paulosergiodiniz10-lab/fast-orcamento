@@ -586,10 +586,47 @@ function GeradorOrcamentoConteudo() {
     setHoteisCotacao((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  // Troca de aba mantendo APENAS Nome e WhatsApp do cliente e limpando os demais campos
   const mudarAba = (novaAba) => {
+    if (novaAba === abaAtiva) return;
+
     setAbaAtiva(novaAba);
-    if (novaAba !== "individual" && novaAba !== "excursoes" && hoteisCotacao.length > 1) {
-      setHoteisCotacao((prev) => [prev[0]]);
+    setExcursaoRegime("");
+    setCheckin(hojeStr);
+    setCheckout(somarDias(hojeStr, 1));
+    setAdultos("");
+    setCriancas("");
+    setIdadesCriancas("");
+    setEspecialLucrosPorRegime({});
+    setEspecialParcelasPorRegime({});
+    setMarkupPercentual("");
+    setDescontoPercentual("");
+    setGrupoMarkupPercentual("");
+    setGrupoDescontoPercentual("");
+    setApartamentosGrupo([
+      {
+        id: Date.now(),
+        adultos: "",
+        criancas: "",
+        idadesCriancas: "",
+        acomodacao: "",
+        valores: {},
+      },
+    ]);
+    setFormaPagamento("");
+    setInformacoesImportantes("");
+    setAptosRestantes("");
+    setLinksGeradosLista([]);
+    setIdOrcamentoAtual("");
+
+    if (hoteis.length === 1) {
+      const unicoHotel = hoteis[0];
+      if (unicoHotel.cidade) setCidadeSelecionada(unicoHotel.cidade);
+      setHoteisCotacao([criarItemHotelVazio(Date.now())]);
+      setTimeout(() => selecionarHotelNoIndice(0, unicoHotel), 0);
+    } else {
+      setCidadeSelecionada("todas");
+      setHoteisCotacao([criarItemHotelVazio(Date.now())]);
     }
   };
 
@@ -1353,11 +1390,12 @@ function GeradorOrcamentoConteudo() {
         }
         texto += `\n`;
 
+        // Mostra os serviços exclusivos deste hotel no formato solicitado
         const parquesExclusivos = (item.parquesMarcados || []).filter(
           (p) => !parquesComuns.includes(p)
         );
         if (parquesExclusivos.length > 0) {
-          texto += `_Incluso também:_ ${parquesExclusivos.join(", ")}\n`;
+          texto += `Incluso no pacote:\n${iconeParque} ${parquesExclusivos.join(", ")}\n\n`;
         }
 
         if (abaAtiva === "individual") {
@@ -1414,7 +1452,7 @@ function GeradorOrcamentoConteudo() {
         const urlHotel = regSalvo?.urlCompleta || (typeof window !== "undefined" ? `${window.location.origin}/o/${gerarSlug(h.nome)}-...` : "");
         if (urlHotel) {
           const urlSemProtocolo = urlHotel.replace(/^https?:\/\//, "");
-          texto += `${iconeLink}*Fotos e Vídeos (${h.nome}):* 👇\n${urlSemProtocolo}\n`;
+          texto += `\n${iconeLink}*Fotos e Vídeos (${h.nome}):* 👇\n${urlSemProtocolo}\n`;
         }
 
         texto += `\n\n`;
