@@ -566,7 +566,7 @@ export default function GestaoOrcamentos() {
     setTimeout(() => setCopiadoId(null), 2000);
   };
 
-  // Separação por categoria (Pacotes & Reservas vs. Excursões)
+  // Separação por categoria (Pacotes e Reservas vs. Excursões)
   const ehOrcamentoExcursao = (o) =>
     o.tipoOrcamento === "excursoes" || Boolean(o.excursoesDados);
 
@@ -995,24 +995,24 @@ export default function GestaoOrcamentos() {
       </header>
 
       <main className="max-w-6xl mx-auto p-4 md:p-6 mt-2 space-y-4">
-        {/* NAVEGAÇÃO ESTRATÉGICA EM 2 ABAS: PACOTES & RESERVAS vs EXCURSÕES */}
-        <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-2 gap-1.5">
+        {/* NAVEGAÇÃO ESTRATÉGICA EM 2 ABAS: PACOTES E RESERVAS vs EXCURSÕES */}
+        <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => trocarAbaCategoria("pacotes")}
-            className={`py-3 px-4 rounded-xl text-xs md:text-sm font-extrabold transition flex items-center justify-center gap-2 ${
+            className={`py-3.5 px-4 rounded-xl text-sm md:text-base font-medium uppercase tracking-wide transition flex items-center justify-center gap-2.5 border ${
               abaCategoria === "pacotes"
-                ? "bg-brand-900 text-white shadow-md"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                ? "bg-emerald-100/90 border-emerald-300 text-emerald-950 shadow-xs"
+                : "bg-emerald-50/40 border-transparent text-slate-600 hover:bg-emerald-50 hover:text-emerald-900"
             }`}
           >
-            <Hotel className={`w-4 h-4 ${abaCategoria === "pacotes" ? "text-emerald-300" : "text-brand-700"}`} />
-            <span>Pacotes &amp; Reservas</span>
+            <Hotel className={`w-4 h-4 shrink-0 ${abaCategoria === "pacotes" ? "text-emerald-700" : "text-slate-400"}`} />
+            <span>PACOTES E RESERVAS</span>
             <span
-              className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
                 abaCategoria === "pacotes"
-                  ? "bg-brand-800 text-emerald-200 border border-brand-700"
-                  : "bg-slate-200 text-slate-700"
+                  ? "bg-emerald-200/80 text-emerald-950"
+                  : "bg-slate-200/80 text-slate-600"
               }`}
             >
               {orcamentosPacotes.length}
@@ -1022,19 +1022,19 @@ export default function GestaoOrcamentos() {
           <button
             type="button"
             onClick={() => trocarAbaCategoria("excursoes")}
-            className={`py-3 px-4 rounded-xl text-xs md:text-sm font-extrabold transition flex items-center justify-center gap-2 ${
+            className={`py-3.5 px-4 rounded-xl text-sm md:text-base font-medium uppercase tracking-wide transition flex items-center justify-center gap-2.5 border ${
               abaCategoria === "excursoes"
-                ? "bg-blue-700 text-white shadow-md"
-                : "bg-slate-50 text-slate-600 hover:bg-blue-50/60 hover:text-blue-900"
+                ? "bg-sky-100/90 border-sky-300 text-sky-950 shadow-xs"
+                : "bg-sky-50/40 border-transparent text-slate-600 hover:bg-sky-50 hover:text-sky-900"
             }`}
           >
-            <Bus className={`w-4 h-4 ${abaCategoria === "excursoes" ? "text-blue-200" : "text-blue-700"}`} />
-            <span>Excursões</span>
+            <Bus className={`w-4 h-4 shrink-0 ${abaCategoria === "excursoes" ? "text-sky-700" : "text-slate-400"}`} />
+            <span>EXCURSÕES</span>
             <span
-              className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
                 abaCategoria === "excursoes"
-                  ? "bg-blue-800 text-blue-100 border border-blue-600"
-                  : "bg-blue-100 text-blue-800"
+                  ? "bg-sky-200/80 text-sky-950"
+                  : "bg-slate-200/80 text-slate-600"
               }`}
             >
               {orcamentosExcursoes.length}
@@ -1259,7 +1259,7 @@ export default function GestaoOrcamentos() {
             </div>
 
             <div className="text-xs text-slate-500 font-medium">
-              Mostrando <strong className="text-slate-800">{orcamentosFiltrados.length}</strong> de <strong className="text-slate-800">{basePorAba.length}</strong> em {abaCategoria === "excursoes" ? "Excursões" : "Pacotes & Reservas"}
+              Mostrando <strong className="text-slate-800">{orcamentosFiltrados.length}</strong> de <strong className="text-slate-800">{basePorAba.length}</strong> em {abaCategoria === "excursoes" ? "EXCURSÕES" : "PACOTES E RESERVAS"}
             </div>
           </div>
         </div>
@@ -1274,7 +1274,7 @@ export default function GestaoOrcamentos() {
           <div className="bg-white p-12 rounded-2xl text-center border border-slate-200 shadow-sm">
             <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
             <h3 className="text-base font-semibold text-slate-700">
-              Nenhum orçamento encontrado em {abaCategoria === "excursoes" ? "Excursões" : "Pacotes & Reservas"}
+              Nenhum orçamento encontrado em {abaCategoria === "excursoes" ? "EXCURSÕES" : "PACOTES E RESERVAS"}
             </h3>
             <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto mb-5">
               Tente alterar os termos da busca, trocar de aba ou limpar os filtros.
