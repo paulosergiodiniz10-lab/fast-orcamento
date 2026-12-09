@@ -87,6 +87,39 @@ const gerarSlug = (texto) => {
     .replace(/-+/g, "-");
 };
 
+const extrairLinhasPagamentoHotel = (hotel) => {
+  if (!hotel) return "";
+  const partes = [];
+  if (hotel.pagamentoCartao?.trim()) partes.push(`• ${hotel.pagamentoCartao.trim()}`);
+  if (hotel.pagamentoPix?.trim()) partes.push(`• ${hotel.pagamentoPix.trim()}`);
+  if (hotel.pagamentoBoleto?.trim()) partes.push(`• ${hotel.pagamentoBoleto.trim()}`);
+
+  if (partes.length > 0) return partes.join("\n");
+
+  if (hotel.formaPagamento && hotel.formaPagamento.trim() !== "") {
+    return hotel.formaPagamento
+      .split("|")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => (item.startsWith("•") ? item : `• ${item}`))
+      .join("\n");
+  }
+  return "";
+};
+
+const criarItemHotelVazio = (idSeed = Date.now()) => ({
+  uid: idSeed,
+  hotel: null,
+  aptoSelecionado: "",
+  regimesValores: {},
+  excursaoAptosSelecionados: [],
+  excursaoValores: {},
+  parquesMarcados: [],
+  tarifas: [],
+  regrasCriancas: {},
+  alertaTarifario: "",
+});
+
 function DateRangePickerModerno({ checkin, checkout, onSelectCheckin, onSelectCheckout, dataMinima }) {
   const [aberto, setAberto] = useState(false);
   const [campoAtivo, setCampoAtivo] = useState("checkin");
@@ -329,8 +362,9 @@ function GeradorOrcamentoConteudo() {
   const [hoteis, setHoteis] = useState([]);
   
   const [cidadeSelecionada, setCidadeSelecionada] = useState("todas");
-  const [hotelSelecionado, setHotelSelecionado] = useState(null);
-  const [aptoSelecionado, setAptoSelecionado] = useState("");
+
+  // Lista de hotéis cotados (1 por padrão; 2+ quando usar Multi-Hotel em Individual/Excursões)
+  const [hoteisCotacao, setHoteisCotacao] = useState([criarItemHotelVazio(1)]);
 
   const [clienteNome, setClienteNome] = useState(
     (searchParams.get("clienteNome") || "").toUpperCase()
@@ -346,20 +380,14 @@ function GeradorOrcamentoConteudo() {
   const [adultos, setAdultos] = useState(searchParams.get("adultos") || "");
   const [criancas, setCriancas] = useState(searchParams.get("criancas") || "");
   const [idadesCriancas, setIdadesCriancas] = useState(searchParams.get("idadesCriancas") || "");
-  const [regimesValores, setRegimesValores] = useState({});
 
-  // Estados Exclusivos da Aba Excursões
-  const [excursaoAptosSelecionados, setExcursaoAptosSelecionados] = useState([]);
+  // Regime único da aba Excursões
   const [excursaoRegime, setExcursaoRegime] = useState("");
-  const [excursaoValores, setExcursaoValores] = useState({});
 
   // Configuração Especial (Lucro e Parcelas por Regime)
   const [especialLucrosPorRegime, setEspecialLucrosPorRegime] = useState({});
   const [especialParcelasPorRegime, setEspecialParcelasPorRegime] = useState({});
 
-  const [tarifasHotelAtivo, setTarifasHotelAtivo] = useState([]);
-  const [regrasCriancasHotel, setRegrasCriancasHotel] = useState({});
-  const [alertaTarifario, setAlertaTarifario] = useState("");
   const [markupPercentual, setMarkupPercentual] = useState("");
   const [descontoPercentual, setDescontoPercentual] = useState("");
 
@@ -374,14 +402,13 @@ function GeradorOrcamentoConteudo() {
     },
   ]);
 
-  const [parquesMarcados, setParquesMarcados] = useState([]);
   const [formaPagamento, setFormaPagamento] = useState("");
   const [aptosRestantes, setAptosRestantes] = useState("");
 
   const [copiado, setCopiado] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [enviandoZap, setEnviandoZap] = useState(false);
-  const [linkGerado, setLinkGerado] = useState("");
+  const [linksGeradosLista, setLinksGeradosLista] = useState([]);
   const [idOrcamentoAtual, setIdOrcamentoAtual] = useState("");
 
   const [modalConfig, setModalConfig] = useState({
@@ -405,6 +432,13 @@ function GeradorOrcamentoConteudo() {
     senha: "",
     permissao: "usuario",
   });
+
+  // Atalhos para o hotel principal (índice 0)
+  const itemPrincipal = hoteisCotacao[0] || criarItemHotelVazio(1);
+  const hotelSelecionado = itemPrincipal.hotel;
+  const permiteMultiHotel = abaAtiva === "individual" || abaAtiva === "excursoes";
+  const itensAtivos = permiteMultiHotel ? hoteisCotacao : [itemPrincipal];
+  const isMultiHotelAtivo = permiteMultiHotel && itensAtivos.length > 1;
 
   const abrirAlerta = (titulo, mensagem) => {
     setModalConfig({
@@ -441,6 +475,8 @@ function GeradorOrcamentoConteudo() {
     carregarHoteisDaAgencia(ag.id);
   }, []);
 
+  const agencyIdSafe = (id) => id || "";
+
   const carregarHoteisDaAgencia = async (agenciaId) => {
     try {
       const q = query(collection(db, "hoteis"), where("agenciaId", "==", agencyIdSafe(agenciaId)));
@@ -456,7 +492,7 @@ function GeradorOrcamentoConteudo() {
           if (unicoHotel.cidade) {
             setCidadeSelecionada(unicoHotel.cidade);
           }
-          selecionarHotel(unicoHotel);
+          selecionarHotelNoIndice(0, unicoHotel);
           return;
         }
 
@@ -466,7 +502,7 @@ function GeradorOrcamentoConteudo() {
           if (hotelEncontrado.cidade) {
             setCidadeSelecionada(hotelEncontrado.cidade);
           }
-          selecionarHotel(hotelEncontrado);
+          selecionarHotelNoIndice(0, hotelEncontrado);
         }
       }
     } catch (err) {
@@ -474,8 +510,164 @@ function GeradorOrcamentoConteudo() {
     }
   };
 
-  const agencyIdSafe = (id) => id || "";
+  const carregarDadosTarifarioParaIndice = async (idx, hotelId) => {
+    if (!hotelId) return;
+    try {
+      const colTarifas = collection(db, "hoteis", hotelId, "tarifas");
+      const snapTarifas = await getDocs(colTarifas);
+      const lista = [];
+      snapTarifas.forEach((d) => lista.push({ id: d.id, ...d.data() }));
 
+      const docRegrasRef = doc(db, "hoteis", hotelId, "configuracoes", "regras_criancas");
+      const snapRegras = await getDoc(docRegrasRef);
+      const regras = snapRegras.exists() ? snapRegras.data() : {};
+
+      setHoteisCotacao((prev) =>
+        prev.map((item, i) =>
+          i === idx && item.hotel?.id === hotelId
+            ? { ...item, tarifas: lista, regrasCriancas: regras }
+            : item
+        )
+      );
+    } catch (err) {
+      console.error("Erro ao carregar dados tarifários:", err);
+    }
+  };
+
+  const selecionarHotelNoIndice = (idx, hotel) => {
+    if (!hotel) {
+      setHoteisCotacao((prev) =>
+        prev.map((item, i) => (i === idx ? criarItemHotelVazio(item.uid) : item))
+      );
+      return;
+    }
+
+    const semAptosCadastrados = !hotel.tiposApto || hotel.tiposApto.length === 0;
+
+    setHoteisCotacao((prev) =>
+      prev.map((item, i) =>
+        i === idx
+          ? {
+              ...item,
+              hotel,
+              parquesMarcados: hotel.parquesDisponiveis || [],
+              aptoSelecionado: "",
+              regimesValores: {},
+              excursaoValores: {},
+              excursaoAptosSelecionados: semAptosCadastrados ? ["Apartamento Padrão"] : [],
+              tarifas: [],
+              regrasCriancas: {},
+              alertaTarifario: "",
+            }
+          : item
+      )
+    );
+
+    carregarDadosTarifarioParaIndice(idx, hotel.id);
+
+    // Preenche forma de pagamento unificada a partir do hotel principal (ou se estiver vazio)
+    const pagHotel = extrairLinhasPagamentoHotel(hotel);
+    if (idx === 0 || !formaPagamento.trim()) {
+      setFormaPagamento(pagHotel);
+    }
+  };
+
+  const adicionarHotelComparativo = () => {
+    setHoteisCotacao((prev) => [...prev, criarItemHotelVazio(Date.now())]);
+  };
+
+  const removerHotelComparativo = (idx) => {
+    if (hoteisCotacao.length <= 1) return;
+    setHoteisCotacao((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const mudarAba = (novaAba) => {
+    setAbaAtiva(novaAba);
+    if (novaAba !== "individual" && novaAba !== "excursoes" && hoteisCotacao.length > 1) {
+      setHoteisCotacao((prev) => [prev[0]]);
+    }
+  };
+
+  // Recalcula tarifas automaticamente para todos os hotéis ativos quando datas/hóspedes/aptos mudam
+  const gatilhoTarifas = hoteisCotacao
+    .map((it) => `${it.hotel?.id || ""}:${it.aptoSelecionado}:${it.tarifas.length}`)
+    .join("|");
+
+  useEffect(() => {
+    if (abaAtiva !== "individual" && abaAtiva !== "especial") {
+      setHoteisCotacao((prev) =>
+        prev.some((it) => it.alertaTarifario)
+          ? prev.map((it) => ({ ...it, alertaTarifario: "" }))
+          : prev
+      );
+      return;
+    }
+
+    const numCr = parseInt(criancas, 10) || 0;
+    const matches = numCr > 0 ? idadesCriancas.match(/\d+/g) : null;
+
+    setHoteisCotacao((prev) => {
+      let houveMudanca = false;
+      const proximos = prev.map((item) => {
+        if (!item.hotel || !item.tarifas || item.tarifas.length === 0) {
+          if (item.alertaTarifario) {
+            houveMudanca = true;
+            return { ...item, alertaTarifario: "" };
+          }
+          return item;
+        }
+
+        const temAptos = Boolean(item.hotel.tiposApto && item.hotel.tiposApto.length > 0);
+        const aptoOk = !temAptos || Boolean(item.aptoSelecionado);
+
+        const arrayIdades = [];
+        if (numCr > 0) {
+          if (matches && matches.length > 0) {
+            matches.forEach((m) => arrayIdades.push(parseInt(m, 10)));
+          }
+          const idadePadrao = Number(item.regrasCriancas?.idadeMaximaCortesia ?? 12);
+          while (arrayIdades.length < numCr) {
+            arrayIdades.push(idadePadrao);
+          }
+        }
+
+        const resultado = calcularTarifasEstadia({
+          checkin,
+          checkout,
+          qtdAdultos: parseInt(adultos, 10) || 2,
+          qtdCriancas: numCr,
+          idadesCriancas: arrayIdades,
+          tarifasHotel: item.tarifas,
+          regrasCriancas: item.regrasCriancas,
+          acomodacaoEscolhida: item.aptoSelecionado || null,
+          desconto: { tipo: "porcentagem", valor: 0 },
+        });
+
+        if (resultado.sucesso) {
+          const novosValores = aptoOk && resultado.valoresPorRegime ? resultado.valoresPorRegime : item.regimesValores;
+          if (
+            item.alertaTarifario !== "" ||
+            JSON.stringify(novosValores) !== JSON.stringify(item.regimesValores)
+          ) {
+            houveMudanca = true;
+            return { ...item, alertaTarifario: "", regimesValores: novosValores };
+          }
+        } else {
+          const msgErro = resultado.mensagem || "";
+          if (item.alertaTarifario !== msgErro || Object.keys(item.regimesValores || {}).length > 0) {
+            houveMudanca = true;
+            return { ...item, alertaTarifario: msgErro, regimesValores: {} };
+          }
+        }
+
+        return item;
+      });
+
+      return houveMudanca ? proximos : prev;
+    });
+  }, [checkin, checkout, adultos, criancas, idadesCriancas, abaAtiva, gatilhoTarifas]);
+
+  // Gestão de Equipa
   const carregarEquipe = async () => {
     if (!agencia?.id) return;
     setCarregandoEquipe(true);
@@ -617,157 +809,6 @@ function GeradorOrcamentoConteudo() {
     }
   };
 
-  const carregarDadosTarifarioHotel = async (hotelId) => {
-    if (!hotelId) {
-      setTarifasHotelAtivo([]);
-      setRegrasCriancasHotel({});
-      return;
-    }
-
-    try {
-      const colTarifas = collection(db, "hoteis", hotelId, "tarifas");
-      const snapTarifas = await getDocs(colTarifas);
-      const lista = [];
-      snapTarifas.forEach((d) => lista.push({ id: d.id, ...d.data() }));
-      setTarifasHotelAtivo(lista);
-
-      const docRegrasRef = doc(db, "hoteis", hotelId, "configuracoes", "regras_criancas");
-      const snapRegras = await getDoc(docRegrasRef);
-      if (snapRegras.exists()) {
-        setRegrasCriancasHotel(snapRegras.data());
-      } else {
-        setRegrasCriancasHotel({});
-      }
-    } catch (err) {
-      console.error("Erro ao carregar dados tarifários:", err);
-    }
-  };
-
-  const selecionarHotel = (hotel) => {
-    if (!hotel) {
-      setHotelSelecionado(null);
-      setParquesMarcados([]);
-      setAptoSelecionado("");
-      setExcursaoAptosSelecionados([]);
-      setExcursaoValores({});
-      setRegimesValores({});
-      setTarifasHotelAtivo([]);
-      setRegrasCriancasHotel({});
-      setAlertaTarifario("");
-      return;
-    }
-
-    setHotelSelecionado(hotel);
-    setParquesMarcados(hotel.parquesDisponiveis || []);
-    setAptoSelecionado("");
-    setRegimesValores({});
-    setExcursaoValores({});
-
-    if (!hotel.tiposApto || hotel.tiposApto.length === 0) {
-      setExcursaoAptosSelecionados(["Apartamento Padrão"]);
-    } else {
-      setExcursaoAptosSelecionados([]);
-    }
-
-    carregarDadosTarifarioHotel(hotel.id);
-
-    const partesPagamento = [];
-    if (hotel.pagamentoCartao?.trim()) {
-      partesPagamento.push(`• ${hotel.pagamentoCartao.trim()}`);
-    }
-    if (hotel.pagamentoPix?.trim()) {
-      partesPagamento.push(`• ${hotel.pagamentoPix.trim()}`);
-    }
-    if (hotel.pagamentoBoleto?.trim()) {
-      partesPagamento.push(`• ${hotel.pagamentoBoleto.trim()}`);
-    }
-
-    if (partesPagamento.length > 0) {
-      setFormaPagamento(partesPagamento.join("\n"));
-    } else if (hotel.formaPagamento && hotel.formaPagamento.trim() !== "") {
-      const linhasConvertidas = hotel.formaPagamento
-        .split("|")
-        .map((item) => item.trim())
-        .filter(Boolean)
-        .map((item) => (item.startsWith("•") ? item : `• ${item}`))
-        .join("\n");
-
-      setFormaPagamento(linhasConvertidas);
-    } else {
-      setFormaPagamento("");
-    }
-  };
-
-  const hotelTemAptos = Boolean(hotelSelecionado?.tiposApto && hotelSelecionado.tiposApto.length > 0);
-  const aptoLiberado = !hotelTemAptos || Boolean(aptoSelecionado);
-  const gruposTodosAptosValidos = !hotelTemAptos || apartamentosGrupo.every((ap) => Boolean(ap.acomodacao));
-  const excursoesAptosValidos = !hotelTemAptos || excursaoAptosSelecionados.length > 0;
-
-  useEffect(() => {
-    if (!hotelSelecionado) {
-      setAlertaTarifario("");
-      return;
-    }
-
-    if (!tarifasHotelAtivo || tarifasHotelAtivo.length === 0) {
-      setAlertaTarifario("");
-      return;
-    }
-
-    const numCr = parseInt(criancas, 10) || 0;
-    const arrayIdades = [];
-
-    if (numCr > 0) {
-      const matches = idadesCriancas.match(/\d+/g);
-      if (matches && matches.length > 0) {
-        matches.forEach((m) => arrayIdades.push(parseInt(m, 10)));
-      }
-
-      const idadePadrao = Number(regrasCriancasHotel?.idadeMaximaCortesia ?? 12);
-      while (arrayIdades.length < numCr) {
-        arrayIdades.push(idadePadrao);
-      }
-    }
-
-    const resultado = calcularTarifasEstadia({
-      checkin,
-      checkout,
-      qtdAdultos: parseInt(adultos, 10) || 2,
-      qtdCriancas: numCr,
-      idadesCriancas: arrayIdades,
-      tarifasHotel: tarifasHotelAtivo,
-      regrasCriancas: regrasCriancasHotel,
-      acomodacaoEscolhida: aptoSelecionado || null,
-      desconto: { tipo: "porcentagem", valor: 0 },
-    });
-
-    if (resultado.sucesso) {
-      setAlertaTarifario("");
-      if ((abaAtiva === "individual" || abaAtiva === "especial") && aptoLiberado && resultado.valoresPorRegime) {
-        setRegimesValores(resultado.valoresPorRegime);
-      }
-    } else {
-      if (abaAtiva !== "excursoes") {
-        setAlertaTarifario(resultado.mensagem || "");
-        setRegimesValores({});
-      } else {
-        setAlertaTarifario("");
-      }
-    }
-  }, [
-    checkin,
-    checkout,
-    adultos,
-    criancas,
-    idadesCriancas,
-    tarifasHotelAtivo,
-    regrasCriancasHotel,
-    aptoSelecionado,
-    hotelSelecionado,
-    abaAtiva,
-    aptoLiberado,
-  ]);
-
   const cidadesDisponiveis = Array.from(
     new Set(hoteis.map((h) => h.cidade || "Caldas Novas").filter(Boolean))
   );
@@ -782,23 +823,16 @@ function GeradorOrcamentoConteudo() {
     const novaCidade = e.target.value;
     setCidadeSelecionada(novaCidade);
 
-    if (hotelSelecionado && novaCidade !== "todas") {
-      const cidHotel = hotelSelecionado.cidade || "Caldas Novas";
-      if (cidHotel.toLowerCase() !== novaCidade.toLowerCase()) {
-        selecionarHotel(null);
-      }
-    }
-  };
-
-  const handleHotelChange = (e) => {
-    const idEscolhido = e.target.value;
-    if (!idEscolhido) {
-      selecionarHotel(null);
-      return;
-    }
-    const hotel = hoteis.find((h) => h.id === idEscolhido);
-    if (hotel) {
-      selecionarHotel(hotel);
+    if (novaCidade !== "todas") {
+      setHoteisCotacao((prev) =>
+        prev.map((item) => {
+          if (!item.hotel) return item;
+          const cidHotel = item.hotel.cidade || "Caldas Novas";
+          return cidHotel.toLowerCase() !== novaCidade.toLowerCase()
+            ? criarItemHotelVazio(item.uid)
+            : item;
+        })
+      );
     }
   };
 
@@ -808,17 +842,39 @@ function GeradorOrcamentoConteudo() {
     window.location.href = "/login";
   };
 
-  const toggleParque = (parque) => {
-    setParquesMarcados((prev) =>
-      prev.includes(parque) ? prev.filter((p) => p !== parque) : [...prev, parque]
+  const toggleParqueNoIndice = (idx, parque) => {
+    setHoteisCotacao((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const existe = item.parquesMarcados.includes(parque);
+        return {
+          ...item,
+          parquesMarcados: existe
+            ? item.parquesMarcados.filter((p) => p !== parque)
+            : [...item.parquesMarcados, parque],
+        };
+      })
     );
   };
 
-  const toggleAptoExcursao = (nomeApto) => {
-    setExcursaoAptosSelecionados((prev) =>
-      prev.includes(nomeApto)
-        ? prev.filter((a) => a !== nomeApto)
-        : [...prev, nomeApto]
+  const selecionarAptoNoIndice = (idx, nomeApto) => {
+    setHoteisCotacao((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, aptoSelecionado: nomeApto } : item))
+    );
+  };
+
+  const toggleAptoExcursaoNoIndice = (idx, nomeApto) => {
+    setHoteisCotacao((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const existe = item.excursaoAptosSelecionados.includes(nomeApto);
+        return {
+          ...item,
+          excursaoAptosSelecionados: existe
+            ? item.excursaoAptosSelecionados.filter((a) => a !== nomeApto)
+            : [...item.excursaoAptosSelecionados, nomeApto],
+        };
+      })
     );
   };
 
@@ -833,20 +889,35 @@ function GeradorOrcamentoConteudo() {
     });
   };
 
-  const handleValorChange = (regimeId, valor) => {
+  const handleValorChangeNoIndice = (idx, regimeId, valor) => {
     const formatado = formatarMoeda(valor);
-    setRegimesValores((prev) => ({ ...prev, [regimeId]: formatado }));
+    setHoteisCotacao((prev) =>
+      prev.map((item, i) =>
+        i === idx
+          ? { ...item, regimesValores: { ...item.regimesValores, [regimeId]: formatado } }
+          : item
+      )
+    );
   };
 
-  const handleValorExcursaoChange = (nomeApto, ocupacaoId, valor) => {
+  const handleValorExcursaoChangeNoIndice = (idx, nomeApto, ocupacaoId, valor) => {
     const formatado = formatarMoeda(valor);
-    setExcursaoValores((prev) => ({
-      ...prev,
-      [nomeApto]: {
-        ...(prev[nomeApto] || {}),
-        [ocupacaoId]: formatado,
-      },
-    }));
+    setHoteisCotacao((prev) =>
+      prev.map((item, i) =>
+        i === idx
+          ? {
+              ...item,
+              excursaoValores: {
+                ...item.excursaoValores,
+                [nomeApto]: {
+                  ...(item.excursaoValores[nomeApto] || {}),
+                  [ocupacaoId]: formatado,
+                },
+              },
+            }
+          : item
+      )
+    );
   };
 
   const handleLucroRegimeChange = (regimeId, valor) => {
@@ -952,28 +1023,24 @@ function GeradorOrcamentoConteudo() {
     if (hoteis.length === 1) {
       const unicoHotel = hoteis[0];
       if (unicoHotel.cidade) setCidadeSelecionada(unicoHotel.cidade);
-      selecionarHotel(unicoHotel);
+      setHoteisCotacao([criarItemHotelVazio(Date.now())]);
+      setTimeout(() => selecionarHotelNoIndice(0, unicoHotel), 0);
     } else {
       setCidadeSelecionada("todas");
-      setHotelSelecionado(null);
+      setHoteisCotacao([criarItemHotelVazio(Date.now())]);
     }
 
     setAbaAtiva("individual");
-    setAptoSelecionado("");
-    setExcursaoAptosSelecionados([]);
     setExcursaoRegime("");
-    setExcursaoValores({});
     setCheckin(hojeStr);
     setCheckout(somarDias(hojeStr, 1));
     setAdultos("");
     setCriancas("");
     setIdadesCriancas("");
-    setRegimesValores({});
     setEspecialLucrosPorRegime({});
     setEspecialParcelasPorRegime({});
     setMarkupPercentual("");
     setDescontoPercentual("");
-    setAlertaTarifario("");
     setApartamentosGrupo([
       {
         id: Date.now(),
@@ -986,7 +1053,7 @@ function GeradorOrcamentoConteudo() {
     ]);
     setFormaPagamento("");
     setAptosRestantes("");
-    setLinkGerado("");
+    setLinksGeradosLista([]);
     setIdOrcamentoAtual("");
   };
 
@@ -1085,30 +1152,80 @@ function GeradorOrcamentoConteudo() {
 
   const numCriancas = parseInt(criancas, 10) || 0;
 
-  const gerarTextoZap = (urlVitrine, idDoc, modo = "copiar") => {
-    if (!hotelSelecionado) {
-      return "Selecione uma hospedagem para gerar a prévia do orçamento.";
+  // Validações por aba
+  const hotelPrincipalTemAptos = Boolean(hotelSelecionado?.tiposApto && hotelSelecionado.tiposApto.length > 0);
+  const gruposTodosAptosValidos = !hotelPrincipalTemAptos || apartamentosGrupo.every((ap) => Boolean(ap.acomodacao));
+
+  const validarItensAtivos = () => {
+    if (itensAtivos.some((it) => !it.hotel)) {
+      return { ok: false, motivo: "Selecione uma hospedagem para cada opção adicionada." };
     }
 
-    if (alertaTarifario && abaAtiva !== "excursoes") {
-      return "Ajuste o período da estadia para atender às regras do pacote antes de gerar.";
-    }
-
-    if ((abaAtiva === "individual" || abaAtiva === "especial") && hotelTemAptos && !aptoSelecionado) {
-      return "Selecione o tipo de apartamento cotado para gerar a prévia do orçamento.";
-    }
-
-    if (abaAtiva === "grupos" && hotelTemAptos && !gruposTodosAptosValidos) {
-      return "Selecione o tipo de acomodação de cada apartamento para gerar a prévia do grupo.";
+    if (abaAtiva === "individual" || abaAtiva === "especial") {
+      const comErroTarifa = itensAtivos.find((it) => Boolean(it.alertaTarifario));
+      if (comErroTarifa) {
+        return { ok: false, motivo: `Ajuste o período da estadia para ${comErroTarifa.hotel.nome}.` };
+      }
+      const semApto = itensAtivos.find(
+        (it) => it.hotel?.tiposApto?.length > 0 && !it.aptoSelecionado
+      );
+      if (semApto) {
+        return { ok: false, motivo: `Selecione o tipo de apartamento cotado em ${semApto.hotel.nome}.` };
+      }
+      return { ok: true };
     }
 
     if (abaAtiva === "excursoes") {
-      if (hotelTemAptos && excursaoAptosSelecionados.length === 0) {
-        return "Selecione pelo menos um tipo de apartamento para gerar a cotação de excursão.";
+      const semApto = itensAtivos.find(
+        (it) => it.hotel?.tiposApto?.length > 0 && it.excursaoAptosSelecionados.length === 0
+      );
+      if (semApto) {
+        return { ok: false, motivo: `Selecione pelo menos um tipo de apartamento em ${semApto.hotel.nome}.` };
       }
       if (!excursaoRegime) {
-        return "Selecione o regime de pensão para gerar a cotação de excursão.";
+        return { ok: false, motivo: "Selecione o regime de pensão para gerar a cotação de excursão." };
       }
+      return { ok: true };
+    }
+
+    // Grupos
+    if (itemPrincipal.alertaTarifario) {
+      return { ok: false, motivo: itemPrincipal.alertaTarifario };
+    }
+    if (!gruposTodosAptosValidos) {
+      return { ok: false, motivo: "Selecione o tipo de acomodação de cada apartamento para gerar a prévia do grupo." };
+    }
+    return { ok: true };
+  };
+
+  const validacaoAtual = validarItensAtivos();
+  const formularioAbaAtualValido = validacaoAtual.ok;
+
+  // Analisa parques em comum entre os hotéis do comparativo para evitar duplicação no WhatsApp
+  const analisarParquesComparativo = (itens) => {
+    if (itens.length <= 1) {
+      return {
+        todosIguais: true,
+        parquesComuns: itens[0]?.parquesMarcados || [],
+        tituloComum: formatarTituloOrtografico(itens[0]?.hotel?.tituloInclusoPacote),
+      };
+    }
+
+    const listas = itens.map((it) => it.parquesMarcados || []);
+    const intersecao = listas[0].filter((p) => listas.every((l) => l.includes(p)));
+    const todosIguais =
+      listas.every((l) => l.length === intersecao.length) && intersecao.length > 0;
+
+    return {
+      todosIguais,
+      parquesComuns: intersecao,
+      tituloComum: formatarTituloOrtografico(itens[0]?.hotel?.tituloInclusoPacote),
+    };
+  };
+
+  const gerarTextoZap = (registrosSalvos = null, modo = "copiar") => {
+    if (!formularioAbaAtualValido) {
+      return validacaoAtual.motivo || "Preencha os campos obrigatórios para gerar a prévia.";
     }
 
     const iconeParque = modo === "copiar" ? "👉" : "•";
@@ -1119,9 +1236,12 @@ function GeradorOrcamentoConteudo() {
 
     let texto = "";
 
+    // 1. Saudação inicial
     if (clienteNome.trim()) {
       if (abaAtiva === "excursoes") {
         texto += `Olá! *${clienteNome.trim().toUpperCase()}*! Segue orçamento para sua Excursão:\n\n`;
+      } else if (isMultiHotelAtivo) {
+        texto += `Olá, *${clienteNome.trim().toUpperCase()}*! Segue seu comparativo de orçamento:\n\n`;
       } else {
         texto += `Olá, *${clienteNome.trim().toUpperCase()}*! Segue seu orçamento:\n\n`;
       }
@@ -1129,20 +1249,164 @@ function GeradorOrcamentoConteudo() {
       texto += `Olá! Segue orçamento para sua Excursão:\n\n`;
     }
 
-    texto += `*${hotelSelecionado.nome.toUpperCase()}*\n`;
+    // ==================== MODO MULTI-HOTEL (2+ HOTÉIS EM INDIVIDUAL OU EXCURSÕES) ====================
+    if (isMultiHotelAtivo) {
+      texto += `📅 *Período:* ${formatarDatas()}\n`;
+
+      if (abaAtiva === "individual") {
+        let textoHospedes = `${adultos || 0} adulto(s)`;
+        if (numCriancas > 0) {
+          textoHospedes += ` e ${numCriancas} criança(s)`;
+          if (idadesCriancas.trim()) {
+            textoHospedes += ` (${idadesCriancas.trim()})`;
+          }
+        }
+        texto += `👥 *Hóspedes:* ${textoHospedes}\n`;
+      } else if (abaAtiva === "excursoes") {
+        const regimeObj = REGIMES_OPCOES.find((r) => r.id === excursaoRegime);
+        texto += `🍽️ *Regime:* ${regimeObj ? regimeObj.label : excursaoRegime}\n`;
+      }
+      texto += `\n`;
+
+      // Parques em comum (não duplica se forem iguais!)
+      const { parquesComuns, tituloComum } = analisarParquesComparativo(itensAtivos);
+      if (parquesComuns.length > 0) {
+        texto += `*${tituloComum}:*\n`;
+        parquesComuns.forEach((p) => {
+          texto += `${iconeParque} ${p}\n`;
+        });
+        texto += `\n`;
+      }
+
+      let algumAllInclusive = false;
+      const descricoesAllInclusive = [];
+
+      itensAtivos.forEach((item, idx) => {
+        const h = item.hotel;
+        const regSalvo = registrosSalvos?.[idx];
+
+        texto += `🏨 *${idx + 1}. ${h.nome.toUpperCase()}*`;
+        if (abaAtiva === "individual" && item.aptoSelecionado) {
+          texto += ` (${item.aptoSelecionado})`;
+        }
+        texto += `\n`;
+
+        // Mostra apenas parques exclusivos deste hotel que não estavam no bloco comum
+        const parquesExclusivos = (item.parquesMarcados || []).filter(
+          (p) => !parquesComuns.includes(p)
+        );
+        if (parquesExclusivos.length > 0) {
+          texto += `_Incluso também:_ ${parquesExclusivos.join(", ")}\n`;
+        }
+
+        if (abaAtiva === "individual") {
+          const regimesComValor = REGIMES_OPCOES.filter((r) => {
+            const val = item.regimesValores[r.id];
+            return val && val.trim() !== "" && val.trim() !== "0,00" && val.trim() !== "0";
+          });
+
+          if (regimesComValor.length > 0) {
+            regimesComValor.forEach((reg) => {
+              if (reg.id === "all_inclusive") {
+                algumAllInclusive = true;
+                if (h.allInclusiveDescricao?.trim()) {
+                  descricoesAllInclusive.push(`*${h.nome}:* ${h.allInclusiveDescricao.trim()}`);
+                }
+              }
+              const valorFinal = calcularValorFinalRegime(item.regimesValores[reg.id], true);
+              texto += `• ${reg.label}: *R$ ${valorFinal}*\n`;
+            });
+          } else {
+            texto += `_Valores sob consulta_\n`;
+          }
+        } else if (abaAtiva === "excursoes") {
+          if (excursaoRegime === "all_inclusive") {
+            algumAllInclusive = true;
+            if (h.allInclusiveDescricao?.trim()) {
+              descricoesAllInclusive.push(`*${h.nome}:* ${h.allInclusiveDescricao.trim()}`);
+            }
+          }
+
+          const hTemAptos = Boolean(h.tiposApto && h.tiposApto.length > 0);
+          item.excursaoAptosSelecionados.forEach((nomeApto) => {
+            const valoresApto = item.excursaoValores[nomeApto] || {};
+            const ocupacoesPreenchidas = OCUPACOES_EXCURSAO.filter((oc) => {
+              const v = valoresApto[oc.id];
+              return v && v.trim() !== "" && v.trim() !== "0,00" && v.trim() !== "0";
+            });
+
+            if (hTemAptos) {
+              texto += `*Acomodação: ${nomeApto}*\n`;
+            }
+
+            if (ocupacoesPreenchidas.length > 0) {
+              ocupacoesPreenchidas.forEach((oc) => {
+                const valorFinal = calcularValorFinalRegime(valoresApto[oc.id], true);
+                texto += `• ${oc.label}: *R$ ${valorFinal}*\n`;
+              });
+            } else {
+              texto += `_Valores sob consulta_\n`;
+            }
+          });
+        }
+
+        // Link exclusivo deste hotel
+        const urlHotel = regSalvo?.urlCompleta || (typeof window !== "undefined" ? `${window.location.origin}/o/${gerarSlug(h.nome)}-...` : "");
+        if (urlHotel) {
+          const urlSemProtocolo = urlHotel.replace(/^https?:\/\//, "");
+          texto += `${iconeLink}*Fotos e Vídeos (${h.nome}):* 👇\n${urlSemProtocolo}\n`;
+        }
+
+        texto += `\n`;
+      });
+
+      if (algumAllInclusive && descricoesAllInclusive.length > 0) {
+        const unicas = Array.from(new Set(descricoesAllInclusive));
+        texto += `🍽️ *All Inclusive Incluso:*\n${unicas.join("\n")}\n\n`;
+      }
+
+      if (temDescontoAtivo) {
+        texto += `🔥 *Promoção especial com desconto exclusivo!*\n\n`;
+      }
+
+      if (formaPagamento && formaPagamento.trim()) {
+        texto += `${iconeCartao}*Formas de Pagamento:*\n${formaPagamento.trim()}\n\n`;
+      }
+
+      if (aptosRestantes) {
+        texto += `${iconeAviso}Restam apenas ${aptosRestantes} apartamentos disponíveis!\n\n`;
+      }
+
+      texto += `_Oferta sujeita a alteração e disponibilidade sem prévio aviso._\n`;
+
+      if (registrosSalvos && registrosSalvos.length > 0) {
+        const idsStr = registrosSalvos.map((r) => `#${r.idDoc.slice(0, 6).toUpperCase()}`).join(" | ");
+        texto += `${iconeId}*IDs:* ${idsStr}`;
+      }
+
+      return texto;
+    }
+
+    // ==================== MODO HOTEL ÚNICO (PADRÃO ORIGINAL PRESERVADO) ====================
+    const hotelUnico = itemPrincipal.hotel;
+    const parquesUnico = itemPrincipal.parquesMarcados || [];
+    const aptoUnico = itemPrincipal.aptoSelecionado;
+    const regimesUnico = itemPrincipal.regimesValores || {};
+
+    texto += `*${hotelUnico.nome.toUpperCase()}*\n`;
     texto += `${formatarDatas()}\n\n`;
 
-    if (parquesMarcados.length > 0) {
-      const tituloInclusoTratado = formatarTituloOrtografico(hotelSelecionado.tituloInclusoPacote);
+    if (parquesUnico.length > 0) {
+      const tituloInclusoTratado = formatarTituloOrtografico(hotelUnico.tituloInclusoPacote);
       texto += `*${tituloInclusoTratado}:*\n`;
-      parquesMarcados.forEach((p) => {
+      parquesUnico.forEach((p) => {
         texto += `${iconeParque} ${p}\n`;
       });
       texto += `\n`;
     }
 
-    const mostrarTituloValores = hotelSelecionado.mostrarTituloValores !== false;
-    const tituloValores = hotelSelecionado.tituloValoresCustomizado?.trim() || "Valor total do pacote:";
+    const mostrarTituloValores = hotelUnico.mostrarTituloValores !== false;
+    const tituloValores = hotelUnico.tituloValoresCustomizado?.trim() || "Valor total do pacote:";
     if (mostrarTituloValores && tituloValores.length > 0) {
       texto += `*${tituloValores}*\n\n`;
     }
@@ -1158,14 +1422,14 @@ function GeradorOrcamentoConteudo() {
         }
       }
       texto += `*${textoHospedes}*\n`;
-      if (aptoSelecionado) {
-        texto += `Acomodação: ${aptoSelecionado}\n\n`;
+      if (aptoUnico) {
+        texto += `Acomodação: ${aptoUnico}\n\n`;
       } else {
         texto += `\n`;
       }
 
       const regimesComValor = REGIMES_OPCOES.filter((r) => {
-        const val = regimesValores[r.id];
+        const val = regimesUnico[r.id];
         return val && val.trim() !== "" && val.trim() !== "0,00" && val.trim() !== "0";
       });
 
@@ -1175,7 +1439,7 @@ function GeradorOrcamentoConteudo() {
         }
 
         if (abaAtiva === "especial") {
-          const valorComDesconto = calcularValorFinalRegime(regimesValores[reg.id], false);
+          const valorComDesconto = calcularValorFinalRegime(regimesUnico[reg.id], false);
           const det = calcularDetalhesParcelaEspecial(valorComDesconto, reg.id);
           if (det) {
             texto += `*${reg.label}:*\nR$ ${det.valorTotalFormatado}\n`;
@@ -1190,7 +1454,7 @@ function GeradorOrcamentoConteudo() {
             }
           }
         } else {
-          const valorFinal = calcularValorFinalRegime(regimesValores[reg.id], true);
+          const valorFinal = calcularValorFinalRegime(regimesUnico[reg.id], true);
           texto += `*${reg.label}:*\nR$ ${valorFinal}\n\n`;
         }
       });
@@ -1203,14 +1467,15 @@ function GeradorOrcamentoConteudo() {
 
       texto += `Regime: *${nomeRegimeExcursao}*\n\n`;
 
-      excursaoAptosSelecionados.forEach((nomeApto) => {
-        const valoresApto = excursaoValores[nomeApto] || {};
+      const hTemAptos = Boolean(hotelUnico.tiposApto && hotelUnico.tiposApto.length > 0);
+      itemPrincipal.excursaoAptosSelecionados.forEach((nomeApto) => {
+        const valoresApto = itemPrincipal.excursaoValores[nomeApto] || {};
         const ocupacoesPreenchidas = OCUPACOES_EXCURSAO.filter((oc) => {
           const v = valoresApto[oc.id];
           return v && v.trim() !== "" && v.trim() !== "0,00" && v.trim() !== "0";
         });
 
-        if (hotelTemAptos) {
+        if (hTemAptos) {
           texto += `*Acomodação: ${nomeApto}*\n`;
         }
 
@@ -1253,8 +1518,8 @@ function GeradorOrcamentoConteudo() {
       });
     }
 
-    if (temAllInclusiveCotado && hotelSelecionado.allInclusiveDescricao && hotelSelecionado.allInclusiveDescricao.trim()) {
-      texto += `🍽️ *All Inclusive Incluso no Pacote:*\n${hotelSelecionado.allInclusiveDescricao.trim()}\n\n`;
+    if (temAllInclusiveCotado && hotelUnico.allInclusiveDescricao && hotelUnico.allInclusiveDescricao.trim()) {
+      texto += `🍽️ *All Inclusive Incluso no Pacote:*\n${hotelUnico.allInclusiveDescricao.trim()}\n\n`;
     }
 
     if (temDescontoAtivo) {
@@ -1269,14 +1534,15 @@ function GeradorOrcamentoConteudo() {
       texto += `${iconeAviso}Restam apenas ${aptosRestantes} apartamentos disponíveis!\n\n`;
     }
 
-    const finalUrl = urlVitrine || linkGerado || (typeof window !== "undefined" ? window.location.origin : "");
+    const primeiroRegistro = registrosSalvos?.[0] || linksGeradosLista[0];
+    const finalUrl = primeiroRegistro?.urlCompleta || (typeof window !== "undefined" ? window.location.origin : "");
     if (finalUrl) {
       const urlSemProtocolo = finalUrl.replace(/^https?:\/\//, "");
       texto += `${iconeLink}*Clique e veja Fotos e Vídeos:* 👇\n${urlSemProtocolo}\n\n`;
     }
     texto += `_Oferta sujeita a alteração e disponibilidade sem prévio aviso._\n`;
 
-    const idFinal = idDoc || idOrcamentoAtual;
+    const idFinal = primeiroRegistro?.idDoc || idOrcamentoAtual;
     if (idFinal) {
       const idCurto = idFinal.slice(0, 6).toUpperCase();
       texto += `${iconeId}*ID:* #${idCurto}`;
@@ -1286,35 +1552,9 @@ function GeradorOrcamentoConteudo() {
   };
 
   const processarGravacaoOrcamento = async () => {
-    if (!hotelSelecionado) {
-      abrirAlerta("Hospedagem Necessária", "Por favor, selecione uma hospedagem na lista antes de gerar.");
+    if (!formularioAbaAtualValido) {
+      abrirAlerta("Atenção", validacaoAtual.motivo || "Preencha todos os campos obrigatórios antes de gerar.");
       return null;
-    }
-
-    if (alertaTarifario && abaAtiva !== "excursoes") {
-      abrirAlerta("Período Inválido", "Ajuste o período da estadia para atender às regras do pacote antes de gravar.");
-      return null;
-    }
-
-    if ((abaAtiva === "individual" || abaAtiva === "especial") && hotelTemAptos && !aptoSelecionado) {
-      abrirAlerta("Acomodação Obrigatória", "Por favor, selecione o Tipo de Apartamento Cotado antes de gerar.");
-      return null;
-    }
-
-    if (abaAtiva === "grupos" && hotelTemAptos && !gruposTodosAptosValidos) {
-      abrirAlerta("Acomodação Obrigatória", "Por favor, selecione o Tipo de Apartamento de todos os quartos do grupo antes de gerar.");
-      return null;
-    }
-
-    if (abaAtiva === "excursoes") {
-      if (hotelTemAptos && excursaoAptosSelecionados.length === 0) {
-        abrirAlerta("Acomodação Obrigatória", "Selecione pelo menos um Tipo de Apartamento para a excursão.");
-        return null;
-      }
-      if (!excursaoRegime) {
-        abrirAlerta("Regime Obrigatório", "Selecione o Regime de Pensão para a excursão.");
-        return null;
-      }
     }
 
     let hospedesFormatado = `${adultos || 1} Adulto(s)`;
@@ -1338,166 +1578,194 @@ function GeradorOrcamentoConteudo() {
       };
     });
 
-    let regimesFiltradosGravar = [];
-    let excursoesEstruturadas = null;
+    const taxaPercNum = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
+    const markupPercNum =
+      abaAtiva === "individual" || abaAtiva === "excursoes"
+        ? Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99)
+        : 0;
 
-    if (abaAtiva === "excursoes") {
-      const regimeObj = REGIMES_OPCOES.find((r) => r.id === excursaoRegime);
-      const nomeRegimeExcursao = regimeObj ? regimeObj.label : excursaoRegime;
+    const grupoComparativoId = isMultiHotelAtivo
+      ? `CMP-${Math.random().toString(36).substring(2, 7).toUpperCase()}`
+      : null;
 
-      excursoesEstruturadas = excursaoAptosSelecionados.map((nomeApto) => {
-        const valoresApto = excursaoValores[nomeApto] || {};
-        const ocupacoes = [];
+    const registrosSalvos = [];
 
-        OCUPACOES_EXCURSAO.forEach((oc) => {
-          const valRaw = valoresApto[oc.id];
-          if (valRaw && valRaw.trim() !== "" && valRaw.trim() !== "0,00" && valRaw.trim() !== "0") {
-            const valFinal = calcularValorFinalRegime(valRaw, true);
-            ocupacoes.push({
-              id: oc.id,
-              label: oc.label,
-              valor: valFinal,
-            });
-            regimesFiltradosGravar.push({
-              id: `${oc.id}_${nomeApto}`,
-              nome: hotelTemAptos ? `${nomeApto} - ${oc.label} (${nomeRegimeExcursao})` : `${oc.label} (${nomeRegimeExcursao})`,
-              valor: valFinal,
-            });
-          }
+    for (let idx = 0; idx < itensAtivos.length; idx++) {
+      const item = itensAtivos[idx];
+      const h = item.hotel;
+      const hTemAptos = Boolean(h.tiposApto && h.tiposApto.length > 0);
+
+      let regimesFiltradosGravar = [];
+      let excursoesEstruturadas = null;
+
+      if (abaAtiva === "excursoes") {
+        const regimeObj = REGIMES_OPCOES.find((r) => r.id === excursaoRegime);
+        const nomeRegimeExcursao = regimeObj ? regimeObj.label : excursaoRegime;
+
+        excursoesEstruturadas = item.excursaoAptosSelecionados.map((nomeApto) => {
+          const valoresApto = item.excursaoValores[nomeApto] || {};
+          const ocupacoes = [];
+
+          OCUPACOES_EXCURSAO.forEach((oc) => {
+            const valRaw = valoresApto[oc.id];
+            if (valRaw && valRaw.trim() !== "" && valRaw.trim() !== "0,00" && valRaw.trim() !== "0") {
+              const valFinal = calcularValorFinalRegime(valRaw, true);
+              ocupacoes.push({
+                id: oc.id,
+                label: oc.label,
+                valor: valFinal,
+              });
+              regimesFiltradosGravar.push({
+                id: `${oc.id}_${nomeApto}`,
+                nome: hTemAptos
+                  ? `${nomeApto} - ${oc.label} (${nomeRegimeExcursao})`
+                  : `${oc.label} (${nomeRegimeExcursao})`,
+                valor: valFinal,
+              });
+            }
+          });
+
+          return {
+            acomodacao: nomeApto,
+            regime: nomeRegimeExcursao,
+            ocupacoes,
+          };
         });
+      } else {
+        regimesFiltradosGravar = REGIMES_OPCOES.filter((r) => {
+          const val = item.regimesValores[r.id];
+          return val && val.trim() !== "" && val.trim() !== "0,00" && val.trim() !== "0";
+        }).map((r) => {
+          const isIndividual = abaAtiva === "individual";
+          const valorBaseCalc = calcularValorFinalRegime(item.regimesValores[r.id], isIndividual);
+          const objReg = {
+            id: r.id,
+            nome: r.label,
+            valor: valorBaseCalc,
+          };
 
-        return {
-          acomodacao: nomeApto,
-          regime: nomeRegimeExcursao,
-          ocupacoes,
-        };
-      });
-    } else {
-      regimesFiltradosGravar = REGIMES_OPCOES.filter((r) => {
-        const val = regimesValores[r.id];
-        return val && val.trim() !== "" && val.trim() !== "0,00" && val.trim() !== "0";
-      }).map((r) => {
-        const isIndividual = abaAtiva === "individual";
-        const valorBaseCalc = calcularValorFinalRegime(regimesValores[r.id], isIndividual);
-        const objReg = {
-          id: r.id,
-          nome: r.label,
-          valor: valorBaseCalc,
-        };
-
-        if (abaAtiva === "especial") {
-          const det = calcularDetalhesParcelaEspecial(valorBaseCalc, r.id);
-          if (det) {
-            objReg.valor = det.valorTotalFormatado;
-            objReg.custo = det.valorBase.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
-            objReg.lucro = det.entradaFormatada;
-            objReg.entrada = det.entradaFormatada;
-            objReg.condicaoEspecial = {
-              entrada: det.entradaFormatada,
-              parcelas: det.parcelas,
-              valorParcela: det.valorParcelaFormatado,
-            };
+          if (abaAtiva === "especial") {
+            const det = calcularDetalhesParcelaEspecial(valorBaseCalc, r.id);
+            if (det) {
+              objReg.valor = det.valorTotalFormatado;
+              objReg.custo = det.valorBase.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
+              objReg.lucro = det.entradaFormatada;
+              objReg.entrada = det.entradaFormatada;
+              objReg.condicaoEspecial = {
+                entrada: det.entradaFormatada,
+                parcelas: det.parcelas,
+                valorParcela: det.valorParcelaFormatado,
+              };
+            }
           }
-        }
 
-        return objReg;
+          return objReg;
+        });
+      }
+
+      const dadosOrcamento = {
+        agenciaId: agencia?.id || "avulso",
+        tipoOrcamento: abaAtiva,
+        grupoComparativoId,
+        comparativoInfo: isMultiHotelAtivo
+          ? {
+              indice: idx + 1,
+              total: itensAtivos.length,
+              hoteisNomes: itensAtivos.map((it) => it.hotel?.nome).filter(Boolean),
+            }
+          : null,
+        clienteNome: clienteNome.trim().toUpperCase() || null,
+        clienteWhatsapp: clienteWhatsapp.replace(/\D/g, "") || null,
+        hotel: {
+          nome: h.nome,
+          cidade: h.cidade || "Caldas Novas",
+          estado: h.estado || "GO",
+          logoUrl: h.logoUrl || "",
+          localizacao: h.localizacao || "",
+          descricao: h.descricao || "",
+          observacoes: h.observacoes || "",
+          checkinHora: h.checkinHora || "14:00",
+          checkoutHora: h.checkoutHora || "11:00",
+          videoUrl: h.videoUrl || "",
+          fotos: h.fotos || [],
+          tiposApto: h.tiposApto || [],
+          tituloInclusoPacote: formatarTituloOrtografico(h.tituloInclusoPacote),
+          parquesDisponiveis: h.parquesDisponiveis || [],
+          allInclusiveDescricao: h.allInclusiveDescricao || "",
+          tituloFotosParque: h.tituloFotosParque || "Fotos dos Parques Aquáticos",
+          fotosParque: h.fotosParque || [],
+          tituloVideoParque: h.tituloVideoParque || "Vídeo dos Parques Aquáticos",
+          videoParqueUrl: h.videoParqueUrl || "",
+          mostrarTituloValores: h.mostrarTituloValores !== false,
+          tituloValoresCustomizado: h.tituloValoresCustomizado || "Valor total do pacote:",
+        },
+        acomodacaoEscolhida:
+          abaAtiva === "excursoes"
+            ? item.excursaoAptosSelecionados.join(", ")
+            : item.aptoSelecionado || null,
+        agencia: {
+          nome: agencia?.nome || "Caldas Novas Viagens",
+          whatsapp: agencia?.whatsapp || "",
+          cadastur: agencia?.cadastur || "",
+        },
+        criadoPor: {
+          nome: agencia?.nomeUsuario || agencia?.nome || "Colaborador",
+          login: agencia?.loginUsuario || agencia?.usuario || "",
+          permissao: agencia?.permissao || "gestor",
+        },
+        checkin,
+        checkout,
+        periodoFormatado: formatarDatas(),
+        adultos: adultos || "1",
+        criancas: criancas || "0",
+        idadesCriancas: numCriancas > 0 ? idadesCriancas.trim() : "",
+        hospedes:
+          abaAtiva === "grupos"
+            ? `Grupo com ${apartamentosGrupo.length} apartamento(s)`
+            : abaAtiva === "excursoes"
+            ? `Excursão (${item.excursaoAptosSelecionados.length} tipo(s) de apto)`
+            : hospedesFormatado,
+        parques: item.parquesMarcados,
+        regimes: regimesFiltradosGravar,
+        apartamentosGrupo: abaAtiva === "grupos" ? apartamentosTratados : null,
+        excursoesDados: abaAtiva === "excursoes" ? excursoesEstruturadas : null,
+        formaPagamento,
+        aptosRestantes,
+        markupAplicado: markupPercNum > 0 ? String(markupPercNum) : null,
+        descontoAplicado: taxaPercNum > 0 ? { tipo: "porcentagem", valor: String(taxaPercNum) } : null,
+        criadoEm: serverTimestamp(),
+      };
+
+      const docRef = await addDoc(collection(db, "orcamentos"), dadosOrcamento);
+      const slugHotel = gerarSlug(h.nome);
+      const codigoCurto = docRef.id.slice(0, 6);
+      const urlCompleta = `${window.location.origin}/o/${slugHotel}-${codigoCurto}`;
+
+      registrosSalvos.push({
+        hotelNome: h.nome,
+        urlCompleta,
+        idDoc: docRef.id,
       });
     }
 
-    const taxaPercNum = Math.min(Math.max(parseInt(descontoPercentual, 10) || 0, 0), 100);
-    const markupPercNum = (abaAtiva === "individual" || abaAtiva === "excursoes")
-      ? Math.min(Math.max(parseInt(markupPercentual, 10) || 0, 0), 99)
-      : 0;
+    setLinksGeradosLista(registrosSalvos);
+    if (registrosSalvos[0]) {
+      setIdOrcamentoAtual(registrosSalvos[0].idDoc);
+    }
 
-    const dadosOrcamento = {
-      agenciaId: agencia?.id || "avulso",
-      tipoOrcamento: abaAtiva,
-      clienteNome: clienteNome.trim().toUpperCase() || null,
-      clienteWhatsapp: clienteWhatsapp.replace(/\D/g, "") || null,
-      hotel: {
-        nome: hotelSelecionado.nome,
-        cidade: hotelSelecionado.cidade || "Caldas Novas",
-        estado: hotelSelecionado.estado || "GO",
-        logoUrl: hotelSelecionado.logoUrl || "",
-        localizacao: hotelSelecionado.localizacao || "",
-        descricao: hotelSelecionado.descricao || "",
-        observacoes: hotelSelecionado.observacoes || "",
-        checkinHora: hotelSelecionado.checkinHora || "14:00",
-        checkoutHora: hotelSelecionado.checkoutHora || "11:00",
-        videoUrl: hotelSelecionado.videoUrl || "",
-        fotos: hotelSelecionado.fotos || [],
-        tiposApto: hotelSelecionado.tiposApto || [],
-        tituloInclusoPacote: formatarTituloOrtografico(hotelSelecionado.tituloInclusoPacote),
-        parquesDisponiveis: hotelSelecionado.parquesDisponiveis || [],
-        allInclusiveDescricao: hotelSelecionado.allInclusiveDescricao || "",
-        tituloFotosParque: hotelSelecionado.tituloFotosParque || "Fotos dos Parques Aquáticos",
-        fotosParque: hotelSelecionado.fotosParque || [],
-        tituloVideoParque: hotelSelecionado.tituloVideoParque || "Vídeo dos Parques Aquáticos",
-        videoParqueUrl: hotelSelecionado.videoParqueUrl || "",
-        mostrarTituloValores: hotelSelecionado.mostrarTituloValores !== false,
-        tituloValoresCustomizado: hotelSelecionado.tituloValoresCustomizado || "Valor total do pacote:",
-      },
-      acomodacaoEscolhida:
-        abaAtiva === "excursoes"
-          ? excursaoAptosSelecionados.join(", ")
-          : aptoSelecionado || null,
-      agencia: {
-        nome: agencia?.nome || "Caldas Novas Viagens",
-        whatsapp: agencia?.whatsapp || "",
-        cadastur: agencia?.cadastur || "",
-      },
-      criadoPor: {
-        nome: agencia?.nomeUsuario || agencia?.nome || "Colaborador",
-        login: agencia?.loginUsuario || agencia?.usuario || "",
-        permissao: agencia?.permissao || "gestor",
-      },
-      checkin,
-      checkout,
-      periodoFormatado: formatarDatas(),
-      adultos: adultos || "1",
-      criancas: criancas || "0",
-      idadesCriancas: numCriancas > 0 ? idadesCriancas.trim() : "",
-      hospedes:
-        abaAtiva === "grupos"
-          ? `Grupo com ${apartamentosGrupo.length} apartamento(s)`
-          : abaAtiva === "excursoes"
-          ? `Excursão (${excursaoAptosSelecionados.length} tipo(s) de apto)`
-          : hospedesFormatado,
-      parques: parquesMarcados,
-      regimes: regimesFiltradosGravar,
-      apartamentosGrupo: abaAtiva === "grupos" ? apartamentosTratados : null,
-      excursoesDados: abaAtiva === "excursoes" ? excursoesEstruturadas : null,
-      formaPagamento,
-      aptosRestantes,
-      markupAplicado: markupPercNum > 0 ? String(markupPercNum) : null,
-      descontoAplicado: taxaPercNum > 0 ? { tipo: "porcentagem", valor: String(taxaPercNum) } : null,
-      criadoEm: serverTimestamp(),
-    };
-
-    const docRef = await addDoc(collection(db, "orcamentos"), dadosOrcamento);
-
-    const slugHotel = gerarSlug(hotelSelecionado.nome);
-    const codigoCurto = docRef.id.slice(0, 6);
-    const urlCompleta = `${window.location.origin}/o/${slugHotel}-${codigoCurto}`;
-
-    setLinkGerado(urlCompleta);
-    setIdOrcamentoAtual(docRef.id);
-
-    return { urlCompleta, idDoc: docRef.id };
+    return registrosSalvos;
   };
 
   const salvarEGerarLink = async () => {
     try {
       setSalvando(true);
-      const resultado = await processarGravacaoOrcamento();
-      if (!resultado) return;
+      const registros = await processarGravacaoOrcamento();
+      if (!registros) return;
 
-      const textoFinal = gerarTextoZap(resultado.urlCompleta, resultado.idDoc, "copiar");
+      const textoFinal = gerarTextoZap(registros, "copiar");
       navigator.clipboard.writeText(textoFinal);
       setCopiado(true);
       setTimeout(() => setCopiado(false), 2500);
-
-      return resultado.urlCompleta;
     } catch (err) {
       console.error("Erro ao salvar orçamento:", err);
       abrirAlerta("Erro de Conexão", "Não foi possível conectar com o Firebase. Verifique sua conexão.");
@@ -1518,11 +1786,11 @@ function GeradorOrcamentoConteudo() {
 
     try {
       setEnviandoZap(true);
-      const resultado = await processarGravacaoOrcamento();
-      if (!resultado) return;
+      const registros = await processarGravacaoOrcamento();
+      if (!registros) return;
 
-      const textoSeguro = gerarTextoZap(resultado.urlCompleta, resultado.idDoc, "enviar");
-      const textoCopiar = gerarTextoZap(resultado.urlCompleta, resultado.idDoc, "copiar");
+      const textoSeguro = gerarTextoZap(registros, "enviar");
+      const textoCopiar = gerarTextoZap(registros, "copiar");
       navigator.clipboard.writeText(textoCopiar);
 
       const numeroFormatado = zapPuro.startsWith("55") ? zapPuro : `55${zapPuro}`;
@@ -1537,17 +1805,9 @@ function GeradorOrcamentoConteudo() {
     }
   };
 
-  const formularioAbaAtualValido =
-    abaAtiva === "individual" || abaAtiva === "especial"
-      ? !alertaTarifario && aptoLiberado
-      : abaAtiva === "grupos"
-      ? !alertaTarifario && gruposTodosAptosValidos
-      : excursoesAptosValidos && Boolean(excursaoRegime);
-
   const podeEnviarDireto = Boolean(
     clienteNome.trim().length > 0 &&
     clienteWhatsapp.replace(/\D/g, "").length >= 10 &&
-    hotelSelecionado &&
     formularioAbaAtualValido
   );
 
@@ -1611,7 +1871,7 @@ function GeradorOrcamentoConteudo() {
 
           <button
             onClick={salvarEGerarLink}
-            disabled={salvando || enviandoZap || !hotelSelecionado || !formularioAbaAtualValido}
+            disabled={salvando || enviandoZap || !formularioAbaAtualValido}
             className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow transition disabled:opacity-50"
           >
             {salvando ? (
@@ -1642,7 +1902,7 @@ function GeradorOrcamentoConteudo() {
           <div className="bg-slate-200/80 p-1 rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-1 border border-slate-300 shadow-inner">
             <button
               type="button"
-              onClick={() => setAbaAtiva("individual")}
+              onClick={() => mudarAba("individual")}
               className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
                 abaAtiva === "individual"
                   ? "bg-white text-brand-900 shadow-sm"
@@ -1655,7 +1915,7 @@ function GeradorOrcamentoConteudo() {
 
             <button
               type="button"
-              onClick={() => setAbaAtiva("grupos")}
+              onClick={() => mudarAba("grupos")}
               className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
                 abaAtiva === "grupos"
                   ? "bg-brand-900 text-white shadow-sm"
@@ -1668,7 +1928,7 @@ function GeradorOrcamentoConteudo() {
 
             <button
               type="button"
-              onClick={() => setAbaAtiva("excursoes")}
+              onClick={() => mudarAba("excursoes")}
               className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
                 abaAtiva === "excursoes"
                   ? "bg-blue-700 text-white shadow-sm"
@@ -1681,7 +1941,7 @@ function GeradorOrcamentoConteudo() {
 
             <button
               type="button"
-              onClick={() => setAbaAtiva("especial")}
+              onClick={() => mudarAba("especial")}
               className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
                 abaAtiva === "especial"
                   ? "bg-amber-600 text-white shadow-sm"
@@ -1744,7 +2004,7 @@ function GeradorOrcamentoConteudo() {
             </div>
           </div>
 
-          {/* ================= ESCOLHA DA CIDADE E HOSPEDAGEM ================= */}
+          {/* ================= ESCOLHA DA CIDADE E HOSPEDAGEM(NS) ================= */}
           <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
             <div>
               <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5 flex items-center gap-1.5">
@@ -1765,122 +2025,176 @@ function GeradorOrcamentoConteudo() {
               </select>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Escolha sua Hospedagem
-                </label>
+            {hoteis.length === 0 ? (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                Nenhuma hospedagem cadastrada.{" "}
                 {ehGestor && (
-                  <Link href="/hoteis" className="text-xs text-brand-700 hover:underline font-semibold">
-                    + Gerenciar
+                  <Link href="/hoteis" className="underline font-bold">
+                    Clique aqui para cadastrar a primeira.
                   </Link>
                 )}
               </div>
+            ) : (
+              <div className="space-y-3">
+                {itensAtivos.map((item, idx) => {
+                  const h = item.hotel;
+                  const hTemAptos = Boolean(h?.tiposApto && h.tiposApto.length > 0);
 
-              {hoteis.length === 0 ? (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
-                  Nenhuma hospedagem cadastrada.{" "}
-                  {ehGestor && (
-                    <Link href="/hoteis" className="underline font-bold">
-                      Clique aqui para cadastrar a primeira.
-                    </Link>
-                  )}
-                </div>
-              ) : hoteisFiltradosPorCidade.length === 0 ? (
-                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500 italic">
-                  Nenhum hotel cadastrado nesta cidade. Selecione outra cidade acima ou adicione novos hotéis.
-                </div>
-              ) : (
-                <select
-                  value={hotelSelecionado?.id || ""}
-                  onChange={handleHotelChange}
-                  className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-lg p-2.5 text-sm font-semibold focus:ring-2 focus:ring-brand-900 outline-none"
-                >
-                  <option value="">-- Selecione uma hospedagem --</option>
-                  {hoteisFiltradosPorCidade.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.nome}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* SELEÇÃO DE APTO ÚNICO (INDIVIDUAL / ESPECIAL) */}
-            {(abaAtiva === "individual" || abaAtiva === "especial") && hotelTemAptos && (
-              <div className="pt-2 border-t border-slate-100">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1">
-                    <BedDouble className="w-3.5 h-3.5 text-brand-700" />
-                    Tipo de Apartamento Cotado *
-                  </label>
-                  {!aptoSelecionado && (
-                    <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                      Obrigatório selecionar
-                    </span>
-                  )}
-                </div>
-                
-                <div className="flex flex-wrap gap-1.5">
-                  {hotelSelecionado.tiposApto.map((ap, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setAptoSelecionado(ap.nome)}
-                      className={`text-xs px-3 py-1.5 rounded-xl border font-bold transition shadow-xs ${
-                        aptoSelecionado === ap.nome
-                          ? "bg-brand-900 text-white border-brand-900 shadow-sm"
-                          : "bg-white text-slate-700 border-slate-300 hover:border-brand-900 hover:bg-slate-50"
-                      }`}
+                  return (
+                    <div
+                      key={item.uid}
+                      className={
+                        isMultiHotelAtivo
+                          ? "p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5"
+                          : "space-y-2.5"
+                      }
                     >
-                      {ap.nome}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                          <Hotel className="w-3.5 h-3.5 text-brand-700" />
+                          {isMultiHotelAtivo ? `Hospedagem #${idx + 1}` : "Escolha sua Hospedagem"}
+                        </label>
 
-            {/* SELEÇÃO MÚLTIPLA DE APTOS (EXCURSÕES) */}
-            {abaAtiva === "excursoes" && hotelTemAptos && (
-              <div className="pt-2 border-t border-slate-100">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1">
-                    <BedDouble className="w-3.5 h-3.5 text-blue-700" />
-                    Escolha os Tipos de Apto (1 ou mais) *
-                  </label>
-                  {excursaoAptosSelecionados.length === 0 && (
-                    <span className="text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                      Selecione ao menos 1
-                    </span>
-                  )}
-                </div>
+                        <div className="flex items-center gap-2">
+                          {idx === 0 && ehGestor && (
+                            <Link href="/hoteis" className="text-xs text-brand-700 hover:underline font-semibold">
+                              + Gerenciar
+                            </Link>
+                          )}
+                          {isMultiHotelAtivo && idx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => removerHotelComparativo(idx)}
+                              className="text-xs text-red-600 hover:bg-red-50 px-2 py-0.5 rounded font-semibold flex items-center gap-1 transition"
+                            >
+                              <Trash2 className="w-3 h-3" /> Remover
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {hotelSelecionado.tiposApto.map((ap, idx) => {
-                    const marcado = excursaoAptosSelecionados.includes(ap.nome);
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => toggleAptoExcursao(ap.nome)}
-                        className={`text-xs px-3 py-1.5 rounded-xl border font-bold transition flex items-center gap-1.5 shadow-xs ${
-                          marcado
-                            ? "bg-blue-700 text-white border-blue-700 shadow-sm"
-                            : "bg-white text-slate-700 border-slate-300 hover:border-blue-700 hover:bg-blue-50/40"
-                        }`}
-                      >
-                        <span
-                          className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                            marcado ? "bg-white text-blue-700 border-white" : "border-slate-300"
-                          }`}
+                      {hoteisFiltradosPorCidade.length === 0 ? (
+                        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500 italic">
+                          Nenhum hotel cadastrado nesta cidade. Selecione outra cidade acima.
+                        </div>
+                      ) : (
+                        <select
+                          value={h?.id || ""}
+                          onChange={(e) => {
+                            const escolhido = hoteis.find((ht) => ht.id === e.target.value) || null;
+                            selecionarHotelNoIndice(idx, escolhido);
+                          }}
+                          className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg p-2.5 text-sm font-semibold focus:ring-2 focus:ring-brand-900 outline-none"
                         >
-                          {marcado && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                        </span>
-                        <span>{ap.nome}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <option value="">-- Selecione uma hospedagem --</option>
+                          {hoteisFiltradosPorCidade.map((ht) => (
+                            <option key={ht.id} value={ht.id}>
+                              {ht.nome}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {/* SELEÇÃO DE APTO ÚNICO (INDIVIDUAL / ESPECIAL) */}
+                      {(abaAtiva === "individual" || abaAtiva === "especial") && hTemAptos && (
+                        <div className="pt-1.5">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-[11px] font-bold text-slate-700 uppercase flex items-center gap-1">
+                              <BedDouble className="w-3.5 h-3.5 text-brand-700" />
+                              Tipo de Apartamento *
+                            </label>
+                            {!item.aptoSelecionado && (
+                              <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                                Obrigatório
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {h.tiposApto.map((ap, apIdx) => (
+                              <button
+                                key={apIdx}
+                                type="button"
+                                onClick={() => selecionarAptoNoIndice(idx, ap.nome)}
+                                className={`text-xs px-3 py-1.5 rounded-xl border font-bold transition shadow-xs ${
+                                  item.aptoSelecionado === ap.nome
+                                    ? "bg-brand-900 text-white border-brand-900 shadow-sm"
+                                    : "bg-white text-slate-700 border-slate-300 hover:border-brand-900 hover:bg-slate-50"
+                                }`}
+                              >
+                                {ap.nome}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* SELEÇÃO MÚLTIPLA DE APTOS (EXCURSÕES) */}
+                      {abaAtiva === "excursoes" && hTemAptos && (
+                        <div className="pt-1.5">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-[11px] font-bold text-slate-700 uppercase flex items-center gap-1">
+                              <BedDouble className="w-3.5 h-3.5 text-blue-700" />
+                              Tipos de Apto (1 ou mais) *
+                            </label>
+                            {item.excursaoAptosSelecionados.length === 0 && (
+                              <span className="text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                                Selecione ao menos 1
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {h.tiposApto.map((ap, apIdx) => {
+                              const marcado = item.excursaoAptosSelecionados.includes(ap.nome);
+                              return (
+                                <button
+                                  key={apIdx}
+                                  type="button"
+                                  onClick={() => toggleAptoExcursaoNoIndice(idx, ap.nome)}
+                                  className={`text-xs px-3 py-1.5 rounded-xl border font-bold transition flex items-center gap-1.5 shadow-xs ${
+                                    marcado
+                                      ? "bg-blue-700 text-white border-blue-700 shadow-sm"
+                                      : "bg-white text-slate-700 border-slate-300 hover:border-blue-700 hover:bg-blue-50/40"
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                                      marcado ? "bg-white text-blue-700 border-white" : "border-slate-300"
+                                    }`}
+                                  >
+                                    {marcado && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                                  </span>
+                                  <span>{ap.nome}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* ALERTA TARIFÁRIO ESPECÍFICO DO HOTEL */}
+                      {item.alertaTarifario && abaAtiva !== "excursoes" && (
+                        <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl flex items-center gap-2 text-xs text-amber-800">
+                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span className="font-medium">{item.alertaTarifario}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* BOTÃO PARA ADICIONAR MAIS HOTÉIS (INDIVIDUAL E EXCURSÕES) */}
+                {permiteMultiHotel && hotelSelecionado && (
+                  <button
+                    type="button"
+                    onClick={adicionarHotelComparativo}
+                    className="w-full py-2 px-3 rounded-xl border border-dashed border-brand-700 bg-brand-50/60 hover:bg-brand-50 text-brand-900 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Plus className="w-4 h-4 text-brand-700" />
+                    <span>Adicionar outro hotel para comparar</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1898,162 +2212,152 @@ function GeradorOrcamentoConteudo() {
               onSelectCheckout={setCheckout}
               dataMinima={hojeStr}
             />
-
-            {alertaTarifario && abaAtiva !== "excursoes" && (
-              <div className="mt-3 p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-center gap-2 text-xs text-amber-800 animate-in fade-in">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span className="font-medium">{alertaTarifario}</span>
-              </div>
-            )}
           </div>
 
-          {/* ================= TRAVA DE ERRO TARIFÁRIO GERAL ================= */}
-          {alertaTarifario && abaAtiva !== "excursoes" ? (
-            <div className="bg-red-50 border-2 border-dashed border-red-300 p-6 rounded-2xl text-center space-y-2 animate-in fade-in">
-              <AlertCircle className="w-8 h-8 text-red-600 mx-auto" />
-              <h3 className="font-bold text-sm text-red-900">Período Não Permitido</h3>
-              <p className="text-xs text-red-700 max-w-sm mx-auto">
-                {alertaTarifario} Ajuste as datas de check-in e check-out no calendário acima para liberar os demais campos.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* ================= CORPO DA ABA EXCURSÕES ================= */}
-              {abaAtiva === "excursoes" && (
-                <div className="space-y-4">
-                  <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2.5">
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
-                        Regime de Pensão *
-                      </label>
-                      <select
-                        value={excursaoRegime}
-                        onChange={(e) => setExcursaoRegime(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl p-2.5 text-sm font-semibold focus:ring-2 focus:ring-blue-700 outline-none"
-                      >
-                        <option value="">Selecione</option>
-                        <option value="sem_refeicao">Sem refeição</option>
-                        <option value="cafe">Café da Manhã</option>
-                        <option value="cafe_almoco">Café + Almoço</option>
-                        <option value="cafe_jantar">Café + Jantar</option>
-                        <option value="pensao_completa">Pensão Completa</option>
-                        <option value="all_inclusive">All Inclusive</option>
-                      </select>
-                    </div>
+          {/* ================= CORPO DA ABA EXCURSÕES ================= */}
+          {abaAtiva === "excursoes" && (
+            <div className="space-y-4">
+              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2.5">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
+                    Regime de Pensão *
+                  </label>
+                  <select
+                    value={excursaoRegime}
+                    onChange={(e) => setExcursaoRegime(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl p-2.5 text-sm font-semibold focus:ring-2 focus:ring-blue-700 outline-none"
+                  >
+                    <option value="">Selecione</option>
+                    <option value="sem_refeicao">Sem refeição</option>
+                    <option value="cafe">Café da Manhã</option>
+                    <option value="cafe_almoco">Café + Almoço</option>
+                    <option value="cafe_jantar">Café + Jantar</option>
+                    <option value="pensao_completa">Pensão Completa</option>
+                    <option value="all_inclusive">All Inclusive</option>
+                  </select>
+                </div>
 
-                    {/* MARK-UP (LINHA 1) */}
-                    <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
-                      <div className="flex items-center gap-2">
-                        <Percent className="w-4 h-4 text-amber-700 shrink-0" />
-                        <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
-                          Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
-                          <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
-                            %
-                          </span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            placeholder="0"
-                            value={markupPercentual}
-                            onChange={(e) => {
-                              const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
-                              setMarkupPercentual(valorNumerico);
-                            }}
-                            className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
-                          />
-                        </div>
-
-                        {markupPercentual !== "" && (
-                          <button
-                            type="button"
-                            onClick={() => setMarkupPercentual("")}
-                            className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
-                            title="Limpar mark-up"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* DESCONTO (LINHA 2) */}
-                    <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
-                      <div className="flex items-center gap-2">
-                        <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
-                          Desconto:
-                        </span>
-                      </div>
-                      
-                      <div className="flex items-center gap-1.5">
-                        <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
-                          <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
-                            %
-                          </span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            placeholder="0"
-                            value={descontoPercentual}
-                            onChange={(e) => {
-                              const valorNumerico = e.target.value.replace(/\D/g, "");
-                              setDescontoPercentual(valorNumerico);
-                            }}
-                            className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
-                          />
-                        </div>
-
-                        {descontoPercentual !== "" && (
-                          <button
-                            type="button"
-                            onClick={() => setDescontoPercentual("")}
-                            className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
-                            title="Limpar desconto"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                {/* MARK-UP (LINHA 1) */}
+                <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
+                  <div className="flex items-center gap-2">
+                    <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                      Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
+                    </span>
                   </div>
 
-                  {/* QUADROS DE OCUPAÇÃO POR TIPO DE APARTAMENTO SELECIONADO */}
-                  {!hotelSelecionado ? (
-                    <div className="bg-slate-100 border border-dashed border-slate-300 p-6 rounded-2xl text-center">
-                      <p className="text-xs text-slate-500 font-semibold">
-                        Selecione uma hospedagem acima para preencher os valores de excursão.
-                      </p>
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
+                      <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                        %
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={markupPercentual}
+                        onChange={(e) => {
+                          const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
+                          setMarkupPercentual(valorNumerico);
+                        }}
+                        className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
+                      />
                     </div>
-                  ) : excursaoAptosSelecionados.length === 0 ? (
-                    <div className="bg-blue-50 border-2 border-dashed border-blue-300 p-6 rounded-2xl text-center space-y-1.5">
-                      <BedDouble className="w-7 h-7 text-blue-600 mx-auto" />
-                      <h3 className="font-bold text-sm text-blue-950">Selecione os Tipos de Apartamento</h3>
+
+                    {markupPercentual !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setMarkupPercentual("")}
+                        className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                        title="Limpar mark-up"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* DESCONTO (LINHA 2) */}
+                <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
+                  <div className="flex items-center gap-2">
+                    <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                      Desconto:
+                    </span>
+                  </div>
+                  
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
+                      <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                        %
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={descontoPercentual}
+                        onChange={(e) => {
+                          const valorNumerico = e.target.value.replace(/\D/g, "");
+                          setDescontoPercentual(valorNumerico);
+                        }}
+                        className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                      />
+                    </div>
+
+                    {descontoPercentual !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setDescontoPercentual("")}
+                        className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                        title="Limpar desconto"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* QUADROS DE OCUPAÇÃO POR HOTEL E TIPO DE APARTAMENTO */}
+              {itensAtivos.map((item, idx) => {
+                if (!item.hotel) return null;
+                const hTemAptos = Boolean(item.hotel.tiposApto && item.hotel.tiposApto.length > 0);
+
+                if (item.excursaoAptosSelecionados.length === 0) {
+                  return (
+                    <div key={item.uid} className="bg-blue-50 border-2 border-dashed border-blue-300 p-5 rounded-2xl text-center space-y-1">
+                      <BedDouble className="w-6 h-6 text-blue-600 mx-auto" />
+                      <h3 className="font-bold text-xs text-blue-950">{item.hotel.nome}</h3>
                       <p className="text-xs text-blue-800">
-                        Clique em um ou mais tipos de apartamento acima para abrir a tabela de Single a Sêxtuplo.
+                        Selecione um ou mais tipos de apartamento acima para preencher Single a Sêxtuplo.
                       </p>
                     </div>
-                  ) : (
-                    excursaoAptosSelecionados.map((nomeApto) => {
-                      const valoresApto = excursaoValores[nomeApto] || {};
+                  );
+                }
+
+                return (
+                  <div key={item.uid} className="space-y-3">
+                    {isMultiHotelAtivo && (
+                      <div className="px-3 py-1.5 bg-blue-900 text-white rounded-lg text-xs font-extrabold uppercase tracking-wide">
+                        Opção {idx + 1}: {item.hotel.nome}
+                      </div>
+                    )}
+
+                    {item.excursaoAptosSelecionados.map((nomeApto) => {
+                      const valoresApto = item.excursaoValores[nomeApto] || {};
 
                       return (
-                        <div key={nomeApto} className="bg-white p-4 rounded-xl shadow-sm border border-blue-200 space-y-3">
+                        <div key={`${item.uid}-${nomeApto}`} className="bg-white p-4 rounded-xl shadow-sm border border-blue-200 space-y-3">
                           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                             <span className="text-xs font-extrabold uppercase text-blue-900 flex items-center gap-1.5">
                               <BedDouble className="w-4 h-4 text-blue-700" />
-                              Tipo de Apartamento: {nomeApto}
+                              {isMultiHotelAtivo ? `${item.hotel.nome} • ${nomeApto}` : `Tipo de Apartamento: ${nomeApto}`}
                             </span>
-                            {hotelTemAptos && (
+                            {hTemAptos && (
                               <button
                                 type="button"
-                                onClick={() => toggleAptoExcursao(nomeApto)}
+                                onClick={() => toggleAptoExcursaoNoIndice(idx, nomeApto)}
                                 className="text-[11px] text-slate-400 hover:text-red-600 font-semibold"
-                                title="Remover este apartamento"
                               >
                                 Remover
                               </button>
@@ -2080,7 +2384,7 @@ function GeradorOrcamentoConteudo() {
                                         inputMode="numeric"
                                         placeholder="0,00"
                                         value={valorAtual}
-                                        onChange={(e) => handleValorExcursaoChange(nomeApto, oc.id, e.target.value)}
+                                        onChange={(e) => handleValorExcursaoChangeNoIndice(idx, nomeApto, oc.id, e.target.value)}
                                         className="w-full bg-slate-50 border border-slate-300 rounded-lg py-2 pl-9 pr-3 text-sm text-slate-900 font-semibold focus:ring-2 focus:ring-blue-700 outline-none"
                                       />
                                     </div>
@@ -2112,576 +2416,620 @@ function GeradorOrcamentoConteudo() {
                           </div>
                         </div>
                       );
-                    })
-                  )}
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ================= CORPO DA ABA INDIVIDUAL E ESPECIAL ================= */}
+          {(abaAtiva === "individual" || abaAtiva === "especial") && (
+            <>
+              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Adultos</label>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Ex: 2"
+                      value={adultos}
+                      onChange={(e) => setAdultos(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Crianças</label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Ex: 0"
+                      value={criancas}
+                      onChange={(e) => setCriancas(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
+                    />
+                  </div>
                 </div>
-              )}
 
-              {/* ================= CORPO DA ABA INDIVIDUAL E ESPECIAL ================= */}
-              {(abaAtiva === "individual" || abaAtiva === "especial") && (
-                <>
-                  {hotelTemAptos && !aptoSelecionado ? (
-                    <div className="bg-amber-50 border-2 border-dashed border-amber-300 p-6 rounded-2xl text-center space-y-2 animate-in fade-in">
-                      <BedDouble className="w-8 h-8 text-amber-600 mx-auto" />
-                      <h3 className="font-bold text-sm text-amber-900">Selecione o Tipo de Apartamento</h3>
-                      <p className="text-xs text-amber-700 max-w-sm mx-auto">
-                        Para liberar hóspedes e cálculo de valores, clique em uma das categorias de apartamento acima.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Adultos</label>
-                            <input
-                              type="number"
-                              min="1"
-                              placeholder="Ex: 2"
-                              value={adultos}
-                              onChange={(e) => setAdultos(e.target.value)}
-                              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Crianças</label>
-                            <input
-                              type="number"
-                              min="0"
-                              placeholder="Ex: 0"
-                              value={criancas}
-                              onChange={(e) => setCriancas(e.target.value)}
-                              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
-                            />
-                          </div>
-                        </div>
-
-                        {numCriancas > 0 && (
-                          <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                            <label className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5 mb-1">
-                              <Baby className="w-3.5 h-3.5 text-brand-700" />
-                              Idades / Detalhes das Crianças
-                            </label>
-                            <input
-                              type="text"
-                              placeholder="Ex: até 12 anos (ou '5 e 9 anos')"
-                              value={idadesCriancas}
-                              onChange={(e) => setIdadesCriancas(e.target.value)}
-                              className="w-full bg-amber-50/60 border border-amber-300 rounded-lg p-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-medium"
-                            />
-
-                            {opcoesCriancasHotel.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                <span className="text-[10px] uppercase font-bold text-slate-400">Opções rápidas:</span>
-                                {opcoesCriancasHotel.map((opcaoTexto, opIdx) => (
-                                  <button
-                                    key={opIdx}
-                                    type="button"
-                                    onClick={() => setIdadesCriancas(opcaoTexto)}
-                                    className={`text-[11px] px-2 py-0.5 rounded-md font-semibold border transition ${
-                                      idadesCriancas === opcaoTexto
-                                        ? "bg-amber-600 text-white border-amber-600 shadow-sm"
-                                        : "bg-white text-slate-700 border-slate-300 hover:bg-amber-50 hover:border-amber-400"
-                                    }`}
-                                  >
-                                    {opcaoTexto}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-                        <div className="border-b border-slate-100 pb-3 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-                              Regimes de Pensão e Valores (R$)
-                            </label>
-                            {abaAtiva === "especial" && (
-                              <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                Modo Especial (Entrada)
-                              </span>
-                            )}
-                          </div>
-
-                          {/* MARK-UP (LINHA 1 - APENAS INDIVIDUAL) */}
-                          {abaAtiva === "individual" && (
-                            <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
-                              <div className="flex items-center gap-2">
-                                <Percent className="w-4 h-4 text-amber-700 shrink-0" />
-                                <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
-                                  Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5">
-                                <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
-                                  <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
-                                    %
-                                  </span>
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    placeholder="0"
-                                    value={markupPercentual}
-                                    onChange={(e) => {
-                                      const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
-                                      setMarkupPercentual(valorNumerico);
-                                    }}
-                                    className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
-                                    title="Margem financeira por dentro: Valor / (1 - %)"
-                                  />
-                                </div>
-
-                                {markupPercentual !== "" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setMarkupPercentual("")}
-                                    className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
-                                    title="Limpar mark-up"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* DESCONTO (LINHA 2) */}
-                          <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
-                            <div className="flex items-center gap-2">
-                              <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
-                              <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
-                                Desconto:
-                              </span>
-                            </div>
-                            
-                            <div className="flex items-center gap-1.5">
-                              <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
-                                <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
-                                  %
-                                </span>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  placeholder="0"
-                                  value={descontoPercentual}
-                                  onChange={(e) => {
-                                    const valorNumerico = e.target.value.replace(/\D/g, "");
-                                    setDescontoPercentual(valorNumerico);
-                                  }}
-                                  className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
-                                />
-                              </div>
-
-                              {descontoPercentual !== "" && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDescontoPercentual("")}
-                                  className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
-                                  title="Limpar desconto"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* CABEÇALHO ELEGANTE EXCLUSIVO DA ABA ESPECIAL */}
-                        {abaAtiva === "especial" && (
-                          <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[10px] font-black uppercase text-slate-400 pb-1 border-b border-slate-100">
-                            <span className="sm:col-span-3">Regime</span>
-                            <span className="sm:col-span-4 text-center">Custo Base (R$)</span>
-                            <span className="sm:col-span-3 text-center text-emerald-700">Entrada (R$)</span>
-                            <span className="sm:col-span-2 text-center text-amber-700">Cartão (X)</span>
-                          </div>
-                        )}
-
-                        {REGIMES_OPCOES.map((reg) => {
-                          const valorAtual = regimesValores[reg.id] || "";
-                          const valorComDesc = calcularValorFinalRegime(valorAtual, false);
-                          const detEsp = abaAtiva === "especial" && valorComDesc ? calcularDetalhesParcelaEspecial(valorComDesc, reg.id) : null;
-                          const detIndiv = abaAtiva === "individual" ? obterDetalhamentoRegime(valorAtual, true) : null;
-
-                          const lucroRegimeAtual = especialLucrosPorRegime[reg.id] || "";
-                          const parcelasRegimeAtual = especialParcelasPorRegime[reg.id] !== undefined ? especialParcelasPorRegime[reg.id] : "10";
-
-                          return (
-                            <div key={reg.id} className="space-y-1.5 py-2 border-b border-slate-100 last:border-b-0">
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                                <span className={`text-xs font-semibold text-slate-700 truncate ${abaAtiva === "especial" ? "sm:w-36" : "sm:w-32"}`}>
-                                  {reg.label}
-                                </span>
-                                
-                                {abaAtiva === "especial" ? (
-                                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                                    {/* CAMPO 1: CUSTO */}
-                                    <div className="sm:col-span-5">
-                                      <label className="text-[10px] font-bold text-slate-500 uppercase block sm:hidden mb-0.5">
-                                        Custo Base (R$)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        inputMode="numeric"
-                                        placeholder="0,00"
-                                        value={valorAtual}
-                                        onChange={(e) => handleValorChange(reg.id, e.target.value)}
-                                        className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm text-slate-900 font-semibold focus:ring-2 focus:ring-brand-900 outline-none"
-                                      />
-                                    </div>
-
-                                    {/* CAMPO 2: ENTRADA (LUCRO) */}
-                                    <div className="sm:col-span-4">
-                                      <label className="text-[10px] font-bold text-emerald-700 uppercase block sm:hidden mb-0.5">
-                                        Entrada (R$)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        inputMode="numeric"
-                                        placeholder="0,00"
-                                        value={lucroRegimeAtual}
-                                        onChange={(e) => handleLucroRegimeChange(reg.id, e.target.value)}
-                                        className="w-full bg-emerald-50/70 border border-emerald-300 rounded-lg p-2 text-sm text-emerald-950 font-bold focus:ring-2 focus:ring-emerald-700 outline-none"
-                                      />
-                                    </div>
-
-                                    {/* CAMPO 3: PARCELAS NO CARTÃO */}
-                                    <div className="sm:col-span-3">
-                                      <label className="text-[10px] font-bold text-amber-800 uppercase block sm:hidden mb-0.5">
-                                        Parcelas Cartão
-                                      </label>
-                                      <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5">
-                                        <input
-                                          type="number"
-                                          min="1"
-                                          max="24"
-                                          placeholder="10"
-                                          value={parcelasRegimeAtual}
-                                          onChange={(e) => handleParcelasRegimeChange(reg.id, e.target.value)}
-                                          className="w-12 bg-white border border-slate-200 rounded p-1 text-center text-xs font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-600"
-                                        />
-                                        <span className="text-[11px] font-bold text-slate-600">X</span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <div className="flex-1">
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      placeholder="0,00"
-                                      value={valorAtual}
-                                      onChange={(e) => handleValorChange(reg.id, e.target.value)}
-                                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm text-slate-900 font-semibold focus:ring-2 focus:ring-brand-900 outline-none"
-                                    />
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* DEMONSTRATIVO DE MARK-UP / DESCONTO NA ABA INDIVIDUAL */}
-                              {detIndiv && (temMarkupAtivo || temDescontoAtivo) && (
-                                <div className="sm:ml-32 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                  <span className="text-slate-600">
-                                    Valor: <strong className="text-slate-800">R$ {detIndiv.valorBaseFormatado}</strong>
-                                  </span>
-
-                                  {detIndiv.valorLucro > 0 && (
-                                    <span className="text-amber-800 font-semibold">
-                                      Lucro: <strong className="text-amber-900">+R$ {detIndiv.valorLucroFormatado}</strong>
-                                    </span>
-                                  )}
-
-                                  {detIndiv.valorDesconto > 0 && (
-                                    <span className="text-emerald-700 font-semibold">
-                                      Desconto: <strong className="text-emerald-800">-R$ {detIndiv.valorDescontoFormatado}</strong>
-                                    </span>
-                                  )}
-
-                                  <span className="text-slate-900 font-extrabold bg-white px-2 py-0.5 rounded border border-slate-300">
-                                    Total: R$ {detIndiv.valorFinalFormatado}
-                                  </span>
-                                </div>
-                              )}
-
-                              {/* RESUMO LIMPO DO CÁLCULO NO MODO ESPECIAL */}
-                              {detEsp && (
-                                <div className="p-2.5 bg-amber-50/90 border border-amber-200 rounded-lg text-xs text-amber-950 flex flex-wrap items-center justify-between gap-1 sm:ml-36">
-                                  <div>
-                                    <span className="text-slate-500 font-medium">Total do Pacote: </span>
-                                    <strong className="text-slate-900 font-black">R$ {detEsp.valorTotalFormatado}</strong>
-                                  </div>
-                                  <div className="text-[11px] font-bold text-amber-900">
-                                    {detEsp.lucro > 0 ? (
-                                      <>entrada de {detEsp.entradaFormatada} + {detEsp.parcelas} X {detEsp.valorParcelaFormatado} no cartão sem juros</>
-                                    ) : (
-                                      <>{detEsp.parcelas} X {detEsp.valorParcelaFormatado} no cartão sem juros</>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-
-              {/* ================= CORPO DA ABA GRUPOS ================= */}
-              {abaAtiva === "grupos" && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <BedDouble className="w-4 h-4 text-brand-700" />
-                      Apartamentos do Grupo ({apartamentosGrupo.length})
+                {numCriancas > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                    <label className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5 mb-1">
+                      <Baby className="w-3.5 h-3.5 text-brand-700" />
+                      Idades / Detalhes das Crianças
                     </label>
-                    <button
-                      type="button"
-                      onClick={adicionarApartamentoGrupo}
-                      className="bg-brand-900 hover:bg-brand-950 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 transition shadow-sm"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Adicionar Apartamento
-                    </button>
+                    <input
+                      type="text"
+                      placeholder="Ex: até 12 anos (ou '5 e 9 anos')"
+                      value={idadesCriancas}
+                      onChange={(e) => setIdadesCriancas(e.target.value)}
+                      className="w-full bg-amber-50/60 border border-amber-300 rounded-lg p-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-medium"
+                    />
+
+                    {opcoesCriancasHotel.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[10px] uppercase font-bold text-slate-400">Opções rápidas:</span>
+                        {opcoesCriancasHotel.map((opcaoTexto, opIdx) => (
+                          <button
+                            key={opIdx}
+                            type="button"
+                            onClick={() => setIdadesCriancas(opcaoTexto)}
+                            className={`text-[11px] px-2 py-0.5 rounded-md font-semibold border transition ${
+                              idadesCriancas === opcaoTexto
+                                ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+                                : "bg-white text-slate-700 border-slate-300 hover:bg-amber-50 hover:border-amber-400"
+                            }`}
+                          >
+                            {opcaoTexto}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-
-                  <div 
-                    className="max-h-[620px] overflow-y-auto pr-2 space-y-4 rounded-xl border border-slate-200 p-2 bg-slate-100/50 shadow-inner"
-                    style={{
-                      scrollbarWidth: "auto",
-                      scrollbarColor: "#94a3b8 #f1f5f9",
-                    }}
-                  >
-                    {apartamentosGrupo.map((apto, index) => {
-                      const numCrApto = parseInt(apto.criancas, 10) || 0;
-                      const aptoQuartoEscolhido = !hotelTemAptos || Boolean(apto.acomodacao);
-
-                      return (
-                        <div key={apto.id} className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-                          <div className="flex items-center justify-between border-b pb-2">
-                            <span className="font-extrabold text-xs text-brand-900 uppercase">
-                              Apartamento #{index + 1}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              {index > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => duplicarValoresAptoAnterior(index)}
-                                  className="text-[11px] font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 bg-brand-50 px-2 py-0.5 rounded"
-                                  title="Copiar configuração do apartamento anterior"
-                                >
-                                  <CopyPlus className="w-3 h-3" />
-                                  Repetir Apto #{index}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => removerApartamentoGrupo(apto.id)}
-                                className="text-slate-400 hover:text-red-600 p-1 rounded"
-                                title="Remover apartamento"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {hotelTemAptos && (
-                            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-bold uppercase text-slate-700 flex items-center gap-1">
-                                  <BedDouble className="w-3.5 h-3.5 text-brand-700" />
-                                  Tipo de Apartamento deste Quarto *
-                                </label>
-                                {!apto.acomodacao && (
-                                  <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.2 rounded border border-amber-200">
-                                    Obrigatório
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {hotelSelecionado.tiposApto.map((tipoAp, tipoIdx) => (
-                                  <button
-                                    key={tipoIdx}
-                                    type="button"
-                                    onClick={() => atualizarApartamentoGrupo(index, "acomodacao", tipoAp.nome)}
-                                    className={`text-xs px-2.5 py-1 rounded-lg border font-bold transition ${
-                                      apto.acomodacao === tipoAp.nome
-                                        ? "bg-brand-900 text-white border-brand-900 shadow-sm"
-                                        : "bg-white text-slate-700 border-slate-300 hover:border-brand-900 hover:bg-slate-50"
-                                    }`}
-                                  >
-                                    {tipoAp.nome}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {!aptoQuartoEscolhido ? (
-                            <div className="p-3 bg-amber-50/70 border border-dashed border-amber-300 rounded-xl text-center">
-                              <p className="text-xs text-amber-800 font-semibold">
-                                Selecione o tipo de apartamento deste quarto acima para preencher hóspedes e valores.
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="space-y-3 pt-1 animate-in fade-in">
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <label className="text-[11px] font-semibold text-slate-600 block mb-0.5">
-                                    Adultos
-                                  </label>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    placeholder="Ex: 2"
-                                    value={apto.adultos}
-                                    onChange={(e) => atualizarApartamentoGrupo(index, "adultos", e.target.value)}
-                                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-semibold outline-none focus:ring-1 focus:ring-brand-900"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="text-[11px] font-semibold text-slate-600 block mb-0.5">
-                                    Crianças
-                                  </label>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    placeholder="Ex: 0"
-                                    value={apto.criancas}
-                                    onChange={(e) => atualizarApartamentoGrupo(index, "criancas", e.target.value)}
-                                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-semibold outline-none focus:ring-1 focus:ring-brand-900"
-                                  />
-                                </div>
-                              </div>
-
-                              {numCrApto > 0 && (
-                                <div className="space-y-1">
-                                  <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1 mb-0.5">
-                                    <Baby className="w-3.5 h-3.5 text-brand-700" />
-                                    Idades / Detalhes das Crianças
-                                  </label>
-                                  <input
-                                    type="text"
-                                    placeholder="Ex: 13 anos (ou '5 e 9 anos')"
-                                    value={apto.idadesCriancas || ""}
-                                    onChange={(e) => atualizarApartamentoGrupo(index, "idadesCriancas", e.target.value)}
-                                    className="w-full bg-amber-50/60 border border-amber-300 rounded-lg p-2 text-xs text-slate-800 outline-none focus:ring-1 focus:ring-brand-900"
-                                  />
-
-                                  {opcoesCriancasHotel.length > 0 && (
-                                    <div className="flex flex-wrap items-center gap-1 pt-1">
-                                      {opcoesCriancasHotel.map((opTexto, opIdx) => (
-                                        <button
-                                          key={opIdx}
-                                          type="button"
-                                          onClick={() => atualizarApartamentoGrupo(index, "idadesCriancas", opTexto)}
-                                          className={`text-[10px] px-2 py-0.5 rounded font-semibold border transition ${
-                                            apto.idadesCriancas === opTexto
-                                              ? "bg-amber-600 text-white border-amber-600 shadow-sm"
-                                              : "bg-white text-slate-700 border-slate-300 hover:bg-amber-50"
-                                          }`}
-                                        >
-                                          {opTexto}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-
-                              <div className="pt-2 border-t border-slate-100 space-y-2">
-                                <span className="text-[11px] font-bold uppercase text-slate-500 block">
-                                  Valores para este Apto (R$):
-                                </span>
-                                {REGIMES_OPCOES.map((reg) => (
-                                  <div key={reg.id} className="flex items-center gap-2">
-                                    <span className="text-xs font-medium text-slate-700 w-36 truncate">{reg.label}</span>
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      placeholder="0,00"
-                                      value={apto.valores[reg.id] || ""}
-                                      onChange={(e) => atualizarValorGrupo(index, reg.id, e.target.value)}
-                                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-1.5 text-xs text-slate-900 font-semibold focus:ring-1 focus:ring-brand-900 outline-none"
-                                    />
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* ================= INCLUSÕES, PARQUES E BENEFÍCIOS ================= */}
-              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-2">
-                  {hotelSelecionado?.tituloInclusoPacote
-                    ? formatarTituloOrtografico(hotelSelecionado.tituloInclusoPacote)
-                    : "Parques e Benefícios"}
-                </label>
-                {hotelSelecionado?.parquesDisponiveis?.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-2">
-                    {hotelSelecionado.parquesDisponiveis.map((parque) => {
-                      const ativo = parquesMarcados.includes(parque);
-                      return (
-                        <button
-                          key={parque}
-                          type="button"
-                          onClick={() => toggleParque(parque)}
-                          className={`text-xs text-left p-2.5 rounded-lg border flex items-center gap-2 font-medium transition ${
-                            ativo
-                              ? "bg-brand-50 border-brand-700 text-brand-900 font-semibold"
-                              : "bg-slate-50 border-slate-200 text-slate-400"
-                          }`}
-                        >
-                          <div className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${ativo ? "bg-brand-900 border-brand-900 text-white" : "border-slate-300"}`}>
-                            {ativo && <Check className="w-2.5 h-2.5" />}
-                          </div>
-                          <span className="truncate">{parque}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-400 italic">
-                    {hotelSelecionado ? "Nenhum benefício cadastrado para esta hospedagem." : "Selecione uma hospedagem acima para carregar as opções de inclusões."}
-                  </p>
                 )}
               </div>
 
-              {/* ================= APTOS RESTANTES E FORMA DE PAGAMENTO ================= */}
-              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Aptos Disponíveis</label>
-                  <input
-                    type="text"
-                    placeholder="Ex: 2"
-                    value={aptosRestantes}
-                    onChange={(e) => setAptosRestantes(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
-                  />
+              {/* MARK-UP E DESCONTO GLOBAIS */}
+              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                    Regimes de Pensão e Valores (R$)
+                  </label>
+                  {abaAtiva === "especial" && (
+                    <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                      Modo Especial (Entrada)
+                    </span>
+                  )}
                 </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Forma de Pagamento (Linhas no WhatsApp)</label>
-                  <textarea
-                    rows={3}
-                    value={formaPagamento}
-                    onChange={(e) => setFormaPagamento(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-medium resize-y leading-relaxed"
-                    placeholder={"• Em até 10x sem juros\n• Com desconto especial no PIX"}
-                  />
+
+                {abaAtiva === "individual" && (
+                  <div className="flex items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 px-3 py-2 rounded-xl">
+                    <div className="flex items-center gap-2">
+                      <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                        Mark-up <span className="text-[11px] font-medium text-amber-800 lowercase">(divisor %)</span>:
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="inline-flex items-center bg-white border border-amber-300 rounded-lg overflow-hidden shadow-xs">
+                        <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                          %
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="0"
+                          value={markupPercentual}
+                          onChange={(e) => {
+                            const valorNumerico = e.target.value.replace(/\D/g, "").slice(0, 2);
+                            setMarkupPercentual(valorNumerico);
+                          }}
+                          className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-amber-950 outline-none"
+                        />
+                      </div>
+
+                      {markupPercentual !== "" && (
+                        <button
+                          type="button"
+                          onClick={() => setMarkupPercentual("")}
+                          className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                          title="Limpar mark-up"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 bg-emerald-50/90 border border-emerald-300 px-3 py-2 rounded-xl">
+                  <div className="flex items-center gap-2">
+                    <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                      Desconto:
+                    </span>
+                  </div>
+                  
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex items-center bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs">
+                      <span className="bg-emerald-600 text-white text-xs font-black px-2.5 py-1 flex items-center justify-center">
+                        %
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={descontoPercentual}
+                        onChange={(e) => {
+                          const valorNumerico = e.target.value.replace(/\D/g, "");
+                          setDescontoPercentual(valorNumerico);
+                        }}
+                        className="w-16 bg-white py-1 px-2 text-sm text-center font-bold text-emerald-950 outline-none"
+                      />
+                    </div>
+
+                    {descontoPercentual !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setDescontoPercentual("")}
+                        className="text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 p-1 rounded-lg transition"
+                        title="Limpar desconto"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* QUADROS DE VALORES POR HOTEL COTADO */}
+              {itensAtivos.map((item, idx) => {
+                const h = item.hotel;
+                const hTemAptos = Boolean(h?.tiposApto && h.tiposApto.length > 0);
+                const aptoLiberadoItem = !hTemAptos || Boolean(item.aptoSelecionado);
+
+                if (h && !aptoLiberadoItem) {
+                  return (
+                    <div key={item.uid} className="bg-amber-50 border-2 border-dashed border-amber-300 p-5 rounded-2xl text-center space-y-1">
+                      <BedDouble className="w-7 h-7 text-amber-600 mx-auto" />
+                      <h3 className="font-bold text-xs text-amber-900">
+                        {isMultiHotelAtivo ? `Opção ${idx + 1}: ${h.nome}` : "Selecione o Tipo de Apartamento"}
+                      </h3>
+                      <p className="text-xs text-amber-700">
+                        Clique em uma categoria de apartamento acima para liberar os valores deste hotel.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={item.uid} className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2">
+                    {isMultiHotelAtivo && h && (
+                      <div className="pb-2 mb-1 border-b border-slate-200 flex items-center justify-between">
+                        <span className="text-xs font-extrabold uppercase text-brand-900">
+                          Opção {idx + 1}: {h.nome}
+                        </span>
+                        {item.aptoSelecionado && (
+                          <span className="text-[11px] font-bold bg-brand-50 text-brand-900 px-2 py-0.5 rounded border border-brand-200">
+                            {item.aptoSelecionado}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {abaAtiva === "especial" && (
+                      <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[10px] font-black uppercase text-slate-400 pb-1 border-b border-slate-100">
+                        <span className="sm:col-span-3">Regime</span>
+                        <span className="sm:col-span-4 text-center">Custo Base (R$)</span>
+                        <span className="sm:col-span-3 text-center text-emerald-700">Entrada (R$)</span>
+                        <span className="sm:col-span-2 text-center text-amber-700">Cartão (X)</span>
+                      </div>
+                    )}
+
+                    {REGIMES_OPCOES.map((reg) => {
+                      const valorAtual = item.regimesValores[reg.id] || "";
+                      const valorComDesc = calcularValorFinalRegime(valorAtual, false);
+                      const detEsp = abaAtiva === "especial" && valorComDesc ? calcularDetalhesParcelaEspecial(valorComDesc, reg.id) : null;
+                      const detIndiv = abaAtiva === "individual" ? obterDetalhamentoRegime(valorAtual, true) : null;
+
+                      const lucroRegimeAtual = especialLucrosPorRegime[reg.id] || "";
+                      const parcelasRegimeAtual = especialParcelasPorRegime[reg.id] !== undefined ? especialParcelasPorRegime[reg.id] : "10";
+
+                      return (
+                        <div key={reg.id} className="space-y-1.5 py-2 border-b border-slate-100 last:border-b-0">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                            <span className={`text-xs font-semibold text-slate-700 truncate ${abaAtiva === "especial" ? "sm:w-36" : "sm:w-32"}`}>
+                              {reg.label}
+                            </span>
+                            
+                            {abaAtiva === "especial" ? (
+                              <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                <div className="sm:col-span-5">
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase block sm:hidden mb-0.5">
+                                    Custo Base (R$)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    placeholder="0,00"
+                                    value={valorAtual}
+                                    onChange={(e) => handleValorChangeNoIndice(idx, reg.id, e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm text-slate-900 font-semibold focus:ring-2 focus:ring-brand-900 outline-none"
+                                  />
+                                </div>
+
+                                <div className="sm:col-span-4">
+                                  <label className="text-[10px] font-bold text-emerald-700 uppercase block sm:hidden mb-0.5">
+                                    Entrada (R$)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    placeholder="0,00"
+                                    value={lucroRegimeAtual}
+                                    onChange={(e) => handleLucroRegimeChange(reg.id, e.target.value)}
+                                    className="w-full bg-emerald-50/70 border border-emerald-300 rounded-lg p-2 text-sm text-emerald-950 font-bold focus:ring-2 focus:ring-emerald-700 outline-none"
+                                  />
+                                </div>
+
+                                <div className="sm:col-span-3">
+                                  <label className="text-[10px] font-bold text-amber-800 uppercase block sm:hidden mb-0.5">
+                                    Parcelas Cartão
+                                  </label>
+                                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5">
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="24"
+                                      placeholder="10"
+                                      value={parcelasRegimeAtual}
+                                      onChange={(e) => handleParcelasRegimeChange(reg.id, e.target.value)}
+                                      className="w-12 bg-white border border-slate-200 rounded p-1 text-center text-xs font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-600"
+                                    />
+                                    <span className="text-[11px] font-bold text-slate-600">X</span>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex-1">
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder="0,00"
+                                  value={valorAtual}
+                                  onChange={(e) => handleValorChangeNoIndice(idx, reg.id, e.target.value)}
+                                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm text-slate-900 font-semibold focus:ring-2 focus:ring-brand-900 outline-none"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {detIndiv && (temMarkupAtivo || temDescontoAtivo) && (
+                            <div className="sm:ml-32 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="text-slate-600">
+                                Valor: <strong className="text-slate-800">R$ {detIndiv.valorBaseFormatado}</strong>
+                              </span>
+
+                              {detIndiv.valorLucro > 0 && (
+                                <span className="text-amber-800 font-semibold">
+                                  Lucro: <strong className="text-amber-900">+R$ {detIndiv.valorLucroFormatado}</strong>
+                                </span>
+                              )}
+
+                              {detIndiv.valorDesconto > 0 && (
+                                <span className="text-emerald-700 font-semibold">
+                                  Desconto: <strong className="text-emerald-800">-R$ {detIndiv.valorDescontoFormatado}</strong>
+                                </span>
+                              )}
+
+                              <span className="text-slate-900 font-extrabold bg-white px-2 py-0.5 rounded border border-slate-300">
+                                Total: R$ {detIndiv.valorFinalFormatado}
+                              </span>
+                            </div>
+                          )}
+
+                          {detEsp && (
+                            <div className="p-2.5 bg-amber-50/90 border border-amber-200 rounded-lg text-xs text-amber-950 flex flex-wrap items-center justify-between gap-1 sm:ml-36">
+                              <div>
+                                <span className="text-slate-500 font-medium">Total do Pacote: </span>
+                                <strong className="text-slate-900 font-black">R$ {detEsp.valorTotalFormatado}</strong>
+                              </div>
+                              <div className="text-[11px] font-bold text-amber-900">
+                                {detEsp.lucro > 0 ? (
+                                  <>entrada de {detEsp.entradaFormatada} + {detEsp.parcelas} X {detEsp.valorParcelaFormatado} no cartão sem juros</>
+                                ) : (
+                                  <>{detEsp.parcelas} X {detEsp.valorParcelaFormatado} no cartão sem juros</>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
             </>
           )}
+
+          {/* ================= CORPO DA ABA GRUPOS ================= */}
+          {abaAtiva === "grupos" && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <BedDouble className="w-4 h-4 text-brand-700" />
+                  Apartamentos do Grupo ({apartamentosGrupo.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={adicionarApartamentoGrupo}
+                  className="bg-brand-900 hover:bg-brand-950 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 transition shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Adicionar Apartamento
+                </button>
+              </div>
+
+              <div 
+                className="max-h-[620px] overflow-y-auto pr-2 space-y-4 rounded-xl border border-slate-200 p-2 bg-slate-100/50 shadow-inner"
+                style={{
+                  scrollbarWidth: "auto",
+                  scrollbarColor: "#94a3b8 #f1f5f9",
+                }}
+              >
+                {apartamentosGrupo.map((apto, index) => {
+                  const numCrApto = parseInt(apto.criancas, 10) || 0;
+                  const aptoQuartoEscolhido = !hotelPrincipalTemAptos || Boolean(apto.acomodacao);
+
+                  return (
+                    <div key={apto.id} className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between border-b pb-2">
+                        <span className="font-extrabold text-xs text-brand-900 uppercase">
+                          Apartamento #{index + 1}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {index > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => duplicarValoresAptoAnterior(index)}
+                              className="text-[11px] font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 bg-brand-50 px-2 py-0.5 rounded"
+                              title="Copiar configuração do apartamento anterior"
+                            >
+                              <CopyPlus className="w-3 h-3" />
+                              Repetir Apto #{index}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removerApartamentoGrupo(apto.id)}
+                            className="text-slate-400 hover:text-red-600 p-1 rounded"
+                            title="Remover apartamento"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {hotelPrincipalTemAptos && (
+                        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[11px] font-bold uppercase text-slate-700 flex items-center gap-1">
+                              <BedDouble className="w-3.5 h-3.5 text-brand-700" />
+                              Tipo de Apartamento deste Quarto *
+                            </label>
+                            {!apto.acomodacao && (
+                              <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.2 rounded border border-amber-200">
+                                Obrigatório
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {hotelSelecionado.tiposApto.map((tipoAp, tipoIdx) => (
+                              <button
+                                key={tipoIdx}
+                                type="button"
+                                onClick={() => atualizarApartamentoGrupo(index, "acomodacao", tipoAp.nome)}
+                                className={`text-xs px-2.5 py-1 rounded-lg border font-bold transition ${
+                                  apto.acomodacao === tipoAp.nome
+                                    ? "bg-brand-900 text-white border-brand-900 shadow-sm"
+                                    : "bg-white text-slate-700 border-slate-300 hover:border-brand-900 hover:bg-slate-50"
+                                }`}
+                              >
+                                {tipoAp.nome}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {!aptoQuartoEscolhido ? (
+                        <div className="p-3 bg-amber-50/70 border border-dashed border-amber-300 rounded-xl text-center">
+                          <p className="text-xs text-amber-800 font-semibold">
+                            Selecione o tipo de apartamento deste quarto acima para preencher hóspedes e valores.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-3 pt-1 animate-in fade-in">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[11px] font-semibold text-slate-600 block mb-0.5">
+                                Adultos
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                placeholder="Ex: 2"
+                                value={apto.adultos}
+                                onChange={(e) => atualizarApartamentoGrupo(index, "adultos", e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-semibold outline-none focus:ring-1 focus:ring-brand-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-slate-600 block mb-0.5">
+                                Crianças
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="Ex: 0"
+                                value={apto.criancas}
+                                onChange={(e) => atualizarApartamentoGrupo(index, "criancas", e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-semibold outline-none focus:ring-1 focus:ring-brand-900"
+                              />
+                            </div>
+                          </div>
+
+                          {numCrApto > 0 && (
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1 mb-0.5">
+                                <Baby className="w-3.5 h-3.5 text-brand-700" />
+                                Idades / Detalhes das Crianças
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Ex: 13 anos (ou '5 e 9 anos')"
+                                value={apto.idadesCriancas || ""}
+                                onChange={(e) => atualizarApartamentoGrupo(index, "idadesCriancas", e.target.value)}
+                                className="w-full bg-amber-50/60 border border-amber-300 rounded-lg p-2 text-xs text-slate-800 outline-none focus:ring-1 focus:ring-brand-900"
+                              />
+
+                              {opcoesCriancasHotel.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 pt-1">
+                                  {opcoesCriancasHotel.map((opTexto, opIdx) => (
+                                    <button
+                                      key={opIdx}
+                                      type="button"
+                                      onClick={() => atualizarApartamentoGrupo(index, "idadesCriancas", opTexto)}
+                                      className={`text-[10px] px-2 py-0.5 rounded font-semibold border transition ${
+                                        apto.idadesCriancas === opTexto
+                                          ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+                                          : "bg-white text-slate-700 border-slate-300 hover:bg-amber-50"
+                                      }`}
+                                    >
+                                      {opTexto}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="pt-2 border-t border-slate-100 space-y-2">
+                            <span className="text-[11px] font-bold uppercase text-slate-500 block">
+                              Valores para este Apto (R$):
+                            </span>
+                            {REGIMES_OPCOES.map((reg) => (
+                              <div key={reg.id} className="flex items-center gap-2">
+                                <span className="text-xs font-medium text-slate-700 w-36 truncate">{reg.label}</span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder="0,00"
+                                  value={apto.valores[reg.id] || ""}
+                                  onChange={(e) => atualizarValorGrupo(index, reg.id, e.target.value)}
+                                  className="flex-1 bg-slate-50 border border-slate-300 rounded-lg p-1.5 text-xs text-slate-900 font-semibold focus:ring-1 focus:ring-brand-900 outline-none"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ================= INCLUSÕES, PARQUES E BENEFÍCIOS ================= */}
+          <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+            {itensAtivos.map((item, idx) => {
+              const h = item.hotel;
+              if (!h) {
+                if (idx > 0) return null;
+                return (
+                  <div key={item.uid}>
+                    <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-2">
+                      Parques e Benefícios
+                    </label>
+                    <p className="text-xs text-slate-400 italic">
+                      Selecione uma hospedagem acima para carregar as opções de inclusões.
+                    </p>
+                  </div>
+                );
+              }
+
+              return (
+                <div key={item.uid} className={idx > 0 ? "pt-3 border-t border-slate-100" : ""}>
+                  <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-2">
+                    {isMultiHotelAtivo
+                      ? `Inclusos • ${h.nome}`
+                      : h.tituloInclusoPacote
+                      ? formatarTituloOrtografico(h.tituloInclusoPacote)
+                      : "Parques e Benefícios"}
+                  </label>
+
+                  {h.parquesDisponiveis?.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      {h.parquesDisponiveis.map((parque) => {
+                        const ativo = item.parquesMarcados.includes(parque);
+                        return (
+                          <button
+                            key={parque}
+                            type="button"
+                            onClick={() => toggleParqueNoIndice(idx, parque)}
+                            className={`text-xs text-left p-2.5 rounded-lg border flex items-center gap-2 font-medium transition ${
+                              ativo
+                                ? "bg-brand-50 border-brand-700 text-brand-900 font-semibold"
+                                : "bg-slate-50 border-slate-200 text-slate-400"
+                            }`}
+                          >
+                            <div
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                                ativo ? "bg-brand-900 border-brand-900 text-white" : "border-slate-300"
+                              }`}
+                            >
+                              {ativo && <Check className="w-2.5 h-2.5" />}
+                            </div>
+                            <span className="truncate">{parque}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">
+                      Nenhum benefício cadastrado para esta hospedagem.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* ================= APTOS RESTANTES E FORMA DE PAGAMENTO ================= */}
+          <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+            <div>
+              <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Aptos Disponíveis</label>
+              <input
+                type="text"
+                placeholder="Ex: 2"
+                value={aptosRestantes}
+                onChange={(e) => setAptosRestantes(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Forma de Pagamento (Linhas no WhatsApp)</label>
+              <textarea
+                rows={3}
+                value={formaPagamento}
+                onChange={(e) => setFormaPagamento(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-medium resize-y leading-relaxed"
+                placeholder={"• Em até 10x sem juros\n• Com desconto especial no PIX"}
+              />
+            </div>
+          </div>
         </div>
 
         {/* ================= PRÉVIA DO WHATSAPP ================= */}
@@ -2691,6 +3039,11 @@ function GeradorOrcamentoConteudo() {
               <span className="text-xs font-bold uppercase text-brand-900 flex items-center gap-1.5">
                 <MessageSquare className="w-4 h-4 text-brand-700" />
                 Prévia do WhatsApp
+                {isMultiHotelAtivo && (
+                  <span className="text-purple-700 text-[10px] lowercase font-bold">
+                    ({itensAtivos.length} hotéis)
+                  </span>
+                )}
                 {abaAtiva === "grupos" && <span className="text-emerald-700 text-[10px] lowercase font-normal">(modo grupos)</span>}
                 {abaAtiva === "excursoes" && <span className="text-blue-700 text-[10px] lowercase font-normal">(modo excursões)</span>}
                 {abaAtiva === "especial" && <span className="text-amber-700 text-[10px] lowercase font-normal">(modo especial)</span>}
@@ -2715,7 +3068,7 @@ function GeradorOrcamentoConteudo() {
 
                 <button
                   onClick={salvarEGerarLink}
-                  disabled={salvando || enviandoZap || !hotelSelecionado || !formularioAbaAtualValido}
+                  disabled={salvando || enviandoZap || !formularioAbaAtualValido}
                   className="bg-brand-900 hover:bg-brand-950 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition shadow disabled:opacity-50"
                 >
                   {salvando ? (
@@ -2731,23 +3084,34 @@ function GeradorOrcamentoConteudo() {
             </div>
 
             <div className="bg-[#f0f4f2] p-4 rounded-lg font-mono text-xs text-slate-800 whitespace-pre-wrap leading-relaxed shadow-inner border border-slate-200">
-              {gerarTextoZap(undefined, undefined, "copiar")}
+              {gerarTextoZap(linksGeradosLista.length > 0 ? linksGeradosLista : null, "copiar")}
             </div>
 
-            {linkGerado && (
-              <div className="mt-3 p-3 bg-brand-50 border border-brand-200 rounded-xl flex items-center justify-between">
-                <div className="truncate mr-2">
-                  <p className="text-[10px] font-bold uppercase text-brand-800">Vitrine Ativa</p>
-                  <p className="text-xs text-brand-950 truncate font-mono">{linkGerado}</p>
-                </div>
-                <a
-                  href={linkGerado}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="bg-brand-900 text-white p-2 rounded-lg hover:bg-brand-950 transition shrink-0"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                </a>
+            {linksGeradosLista.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {linksGeradosLista.map((reg, rIdx) => (
+                  <div
+                    key={reg.idDoc}
+                    className="p-2.5 bg-brand-50 border border-brand-200 rounded-xl flex items-center justify-between"
+                  >
+                    <div className="truncate mr-2">
+                      <p className="text-[10px] font-bold uppercase text-brand-800">
+                        {linksGeradosLista.length > 1
+                          ? `Vitrine #${rIdx + 1} • ${reg.hotelNome}`
+                          : "Vitrine Ativa"}
+                      </p>
+                      <p className="text-xs text-brand-950 truncate font-mono">{reg.urlCompleta}</p>
+                    </div>
+                    <a
+                      href={reg.urlCompleta}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bg-brand-900 text-white p-2 rounded-lg hover:bg-brand-950 transition shrink-0"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </div>
+                ))}
               </div>
             )}
           </div>
