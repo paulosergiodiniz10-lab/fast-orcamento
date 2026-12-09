@@ -7,7 +7,7 @@ import {
   Clock, ChevronLeft, ChevronRight, HelpCircle, AlertCircle,
   Copy, Check, UserCheck, DollarSign, CheckCircle2,
   TrendingUp, Undo2, Settings, Instagram, PiggyBank, Pencil, Lock, FileSpreadsheet,
-  Hotel, Bus
+  Hotel, Bus, Layers
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -236,7 +236,10 @@ export default function GestaoOrcamentos() {
       listaOrc.sort((a, b) => {
         const tA = a.criadoEm?.seconds || 0;
         const tB = b.criadoEm?.seconds || 0;
-        return tB - tA;
+        if (tB !== tA) return tB - tA;
+        const idxA = a.comparativoInfo?.indice || 0;
+        const idxB = b.comparativoInfo?.indice || 0;
+        return idxA - idxB;
       });
       setOrcamentos(listaOrc);
 
@@ -571,6 +574,7 @@ export default function GestaoOrcamentos() {
   const orcamentosFiltrados = basePorAba.filter((o) => {
     const termo = buscaGeral.toLowerCase();
     const idCurto = o.id.slice(0, 6).toLowerCase();
+    const codigoComp = (o.grupoComparativoId || "").toLowerCase();
     const nomeCliente = (o.clienteNome || "").toLowerCase();
     const nomeHotel = (o.hotel?.nome || "").toLowerCase();
     const zapCliente = (o.clienteWhatsapp || "").toLowerCase();
@@ -580,6 +584,7 @@ export default function GestaoOrcamentos() {
     const bateGeral =
       termo === "" ||
       idCurto.includes(termo) ||
+      codigoComp.includes(termo) ||
       nomeCliente.includes(termo) ||
       nomeHotel.includes(termo) ||
       zapCliente.includes(termo) ||
@@ -848,7 +853,7 @@ export default function GestaoOrcamentos() {
 
     // Linha 6: Cabeçalho da Tabela
     const cabecalhos = [
-      { v: "ID", s: estiloCabecalhoTabela },
+      { v: "ID / COMPARATIVO", s: estiloCabecalhoTabela },
       { v: "DATA / HORA", s: estiloCabecalhoTabela },
       { v: "VENDEDOR", s: estiloCabecalhoTabela },
       { v: "CLIENTE", s: estiloCabecalhoTabela },
@@ -877,7 +882,10 @@ export default function GestaoOrcamentos() {
       const isFechado = Boolean(orc.vendaFechada);
       const bgHex = isFechado ? "ECFDF5" : index % 2 === 0 ? "FFFFFF" : "F8FAFC";
 
-      const idCurto = `#${orc.id.slice(0, 6).toUpperCase()}`;
+      const compLabel = orc.comparativoInfo
+        ? ` (${orc.comparativoInfo.indice}/${orc.comparativoInfo.total})`
+        : "";
+      const idCurto = `#${orc.id.slice(0, 6).toUpperCase()}${compLabel}`;
       const criadoEmStr = formatarDataHoraCriacao(orc.criadoEm);
       const vendedorStr = orc.criadoPor?.nome || agencia?.nome || "-";
       const clienteStr = orc.clienteNome || "Não informado";
@@ -1027,7 +1035,7 @@ export default function GestaoOrcamentos() {
 
     // Largura confortável das colunas
     ws["!cols"] = [
-      { wch: 11 }, // ID
+      { wch: 16 }, // ID / COMPARATIVO
       { wch: 19 }, // DATA / HORA
       { wch: 22 }, // VENDEDOR
       { wch: 26 }, // CLIENTE
@@ -1435,6 +1443,7 @@ export default function GestaoOrcamentos() {
                 const isExcursao = ehOrcamentoExcursao(orc);
                 const isGrupo = orc.tipoOrcamento === "grupos" || (orc.apartamentosGrupo && orc.apartamentosGrupo.length > 0);
                 const isFechado = Boolean(orc.vendaFechada);
+                const isComparativo = Boolean(orc.comparativoInfo || orc.grupoComparativoId);
 
                 const linkZapDiretoSemMensagem = zapTratado
                   ? `https://wa.me/${zapTratado.startsWith("55") ? zapTratado : `55${zapTratado}`}`
@@ -1470,6 +1479,24 @@ export default function GestaoOrcamentos() {
                         {isFechado && (
                           <span className="bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-xs">
                             <CheckCircle2 className="w-3 h-3" /> Venda Fechada
+                          </span>
+                        )}
+
+                        {isComparativo && (
+                          <span
+                            className="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded-md flex items-center gap-1"
+                            title={
+                              orc.comparativoInfo?.hoteisNomes?.length
+                                ? `Cotado junto com: ${orc.comparativoInfo.hoteisNomes.join(" x ")}`
+                                : "Orçamento comparativo multi-hotel"
+                            }
+                          >
+                            <Layers className="w-3 h-3 text-indigo-600" />
+                            Comparativo
+                            {orc.comparativoInfo?.indice && orc.comparativoInfo?.total
+                              ? ` (${orc.comparativoInfo.indice}/${orc.comparativoInfo.total})`
+                              : ""}
+                            {orc.grupoComparativoId ? ` • #${orc.grupoComparativoId}` : ""}
                           </span>
                         )}
 
