@@ -403,6 +403,7 @@ function GeradorOrcamentoConteudo() {
   ]);
 
   const [formaPagamento, setFormaPagamento] = useState("");
+  const [informacoesImportantes, setInformacoesImportantes] = useState("");
   const [aptosRestantes, setAptosRestantes] = useState("");
 
   const [copiado, setCopiado] = useState(false);
@@ -565,7 +566,6 @@ function GeradorOrcamentoConteudo() {
 
     carregarDadosTarifarioParaIndice(idx, hotel.id);
 
-    // Preenche forma de pagamento unificada a partir do hotel principal (ou se estiver vazio)
     const pagHotel = extrairLinhasPagamentoHotel(hotel);
     if (idx === 0 || !formaPagamento.trim()) {
       setFormaPagamento(pagHotel);
@@ -1052,6 +1052,7 @@ function GeradorOrcamentoConteudo() {
       },
     ]);
     setFormaPagamento("");
+    setInformacoesImportantes("");
     setAptosRestantes("");
     setLinksGeradosLista([]);
     setIdOrcamentoAtual("");
@@ -1251,7 +1252,7 @@ function GeradorOrcamentoConteudo() {
 
     // ==================== MODO MULTI-HOTEL (2+ HOTÉIS EM INDIVIDUAL OU EXCURSÕES) ====================
     if (isMultiHotelAtivo) {
-      texto += `📅 *Período:* ${formatarDatas()}\n`;
+      texto += `*Período:* ${formatarDatas()}\n`;
 
       if (abaAtiva === "individual") {
         let textoHospedes = `${adultos || 0} adulto(s)`;
@@ -1261,10 +1262,10 @@ function GeradorOrcamentoConteudo() {
             textoHospedes += ` (${idadesCriancas.trim()})`;
           }
         }
-        texto += `👥 *Hóspedes:* ${textoHospedes}\n`;
+        texto += `*Hóspedes:* ${textoHospedes}\n`;
       } else if (abaAtiva === "excursoes") {
         const regimeObj = REGIMES_OPCOES.find((r) => r.id === excursaoRegime);
-        texto += `🍽️ *Regime:* ${regimeObj ? regimeObj.label : excursaoRegime}\n`;
+        texto += `*Regime:* ${regimeObj ? regimeObj.label : excursaoRegime}\n`;
       }
       texto += `\n`;
 
@@ -1285,7 +1286,7 @@ function GeradorOrcamentoConteudo() {
         const h = item.hotel;
         const regSalvo = registrosSalvos?.[idx];
 
-        texto += `🏨 *${idx + 1}. ${h.nome.toUpperCase()}*`;
+        texto += `*${idx + 1}. ${h.nome.toUpperCase()}*`;
         if (abaAtiva === "individual" && item.aptoSelecionado) {
           texto += ` (${item.aptoSelecionado})`;
         }
@@ -1357,7 +1358,7 @@ function GeradorOrcamentoConteudo() {
           texto += `${iconeLink}*Fotos e Vídeos (${h.nome}):* 👇\n${urlSemProtocolo}\n`;
         }
 
-        texto += `\n`;
+        texto += `\n\n`;
       });
 
       if (algumAllInclusive && descricoesAllInclusive.length > 0) {
@@ -1371,6 +1372,10 @@ function GeradorOrcamentoConteudo() {
 
       if (formaPagamento && formaPagamento.trim()) {
         texto += `${iconeCartao}*Formas de Pagamento:*\n${formaPagamento.trim()}\n\n`;
+      }
+
+      if (informacoesImportantes && informacoesImportantes.trim()) {
+        texto += `*Informações Importantes:*\n${informacoesImportantes.trim()}\n\n`;
       }
 
       if (aptosRestantes) {
@@ -1528,6 +1533,10 @@ function GeradorOrcamentoConteudo() {
 
     if (formaPagamento && formaPagamento.trim()) {
       texto += `${iconeCartao}*Formas de Pagamento:*\n${formaPagamento.trim()}\n\n`;
+    }
+
+    if (informacoesImportantes && informacoesImportantes.trim()) {
+      texto += `*Informações Importantes:*\n${informacoesImportantes.trim()}\n\n`;
     }
 
     if (aptosRestantes) {
@@ -1730,6 +1739,7 @@ function GeradorOrcamentoConteudo() {
         apartamentosGrupo: abaAtiva === "grupos" ? apartamentosTratados : null,
         excursoesDados: abaAtiva === "excursoes" ? excursoesEstruturadas : null,
         formaPagamento,
+        informacoesImportantes: informacoesImportantes.trim() || null,
         aptosRestantes,
         markupAplicado: markupPercNum > 0 ? String(markupPercNum) : null,
         descontoAplicado: taxaPercNum > 0 ? { tipo: "porcentagem", valor: String(taxaPercNum) } : null,
@@ -3007,7 +3017,7 @@ function GeradorOrcamentoConteudo() {
             })}
           </div>
 
-          {/* ================= APTOS RESTANTES E FORMA DE PAGAMENTO ================= */}
+          {/* ================= APTOS RESTANTES, FORMA DE PAGAMENTO E INFORMAÇÕES IMPORTANTES ================= */}
           <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
             <div>
               <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Aptos Disponíveis</label>
@@ -3019,14 +3029,30 @@ function GeradorOrcamentoConteudo() {
                 className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm"
               />
             </div>
+
             <div>
-              <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Forma de Pagamento (Linhas no WhatsApp)</label>
+              <label className="text-xs font-bold text-slate-600 uppercase block mb-1">
+                Forma de Pagamento (Linhas no WhatsApp)
+              </label>
               <textarea
                 rows={3}
                 value={formaPagamento}
                 onChange={(e) => setFormaPagamento(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-medium resize-y leading-relaxed"
                 placeholder={"• Em até 10x sem juros\n• Com desconto especial no PIX"}
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-600 uppercase block mb-1">
+                Informações Importantes <span className="text-[10px] text-slate-400 font-normal lowercase">(opcional)</span>
+              </label>
+              <textarea
+                rows={3}
+                value={informacoesImportantes}
+                onChange={(e) => setInformacoesImportantes(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-medium resize-y leading-relaxed"
+                placeholder="Escreva aqui regras, horários de check-in, documentação necessária ou recados extras..."
               />
             </div>
           </div>
