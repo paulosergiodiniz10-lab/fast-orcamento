@@ -436,6 +436,7 @@ function GeradorOrcamentoConteudo() {
     nome: "",
     login: "",
     senha: "",
+    whatsapp: "",
     permissao: "usuario",
   });
 
@@ -741,6 +742,7 @@ function GeradorOrcamentoConteudo() {
       nome: u.nome || "",
       login: u.login || "",
       senha: u.senha || "",
+      whatsapp: (u.whatsapp || "").replace(/\D/g, ""),
       permissao: u.permissao || "usuario",
     });
   };
@@ -751,6 +753,7 @@ function GeradorOrcamentoConteudo() {
       nome: "",
       login: "",
       senha: "",
+      whatsapp: "",
       permissao: "usuario",
     });
   };
@@ -777,11 +780,12 @@ function GeradorOrcamentoConteudo() {
     setErroUsuario("");
 
     if (!novoUsuario.nome.trim() || !novoUsuario.login.trim() || !novoUsuario.senha.trim()) {
-      setErroUsuario("Preencha todos os campos.");
+      setErroUsuario("Preencha todos os campos obrigatórios.");
       return;
     }
 
     const loginNormalizado = novoUsuario.login.trim().toLowerCase();
+    const whatsappLimpo = (novoUsuario.whatsapp || "").replace(/\D/g, "");
 
     if (agencia?.usuario && agencia.usuario.toLowerCase() === loginNormalizado) {
       setErroUsuario("Este login já é utilizado pela agência principal.");
@@ -804,6 +808,7 @@ function GeradorOrcamentoConteudo() {
           nome: novoUsuario.nome.trim(),
           login: loginNormalizado,
           senha: novoUsuario.senha.trim(),
+          whatsapp: whatsappLimpo,
           permissao: novoUsuario.permissao || "usuario",
           atualizadoEm: serverTimestamp(),
         });
@@ -814,6 +819,7 @@ function GeradorOrcamentoConteudo() {
           nome: novoUsuario.nome.trim(),
           login: loginNormalizado,
           senha: novoUsuario.senha.trim(),
+          whatsapp: whatsappLimpo,
           permissao: novoUsuario.permissao || "usuario",
           status: "ativo",
           criadoEm: serverTimestamp(),
@@ -824,6 +830,7 @@ function GeradorOrcamentoConteudo() {
         nome: "",
         login: "",
         senha: "",
+        whatsapp: "",
         permissao: "usuario",
       });
 
@@ -1390,7 +1397,6 @@ function GeradorOrcamentoConteudo() {
         }
         texto += `\n`;
 
-        // Mostra os serviços exclusivos deste hotel no formato solicitado
         const parquesExclusivos = (item.parquesMarcados || []).filter(
           (p) => !parquesComuns.includes(p)
         );
@@ -1702,6 +1708,12 @@ function GeradorOrcamentoConteudo() {
       ? `CMP-${Math.random().toString(36).substring(2, 7).toUpperCase()}`
       : null;
 
+    // Prevalece o WhatsApp do colaborador caso cadastrado; senão usa o WhatsApp principal da empresa
+    const whatsappAtendimento =
+      (agencia?.whatsappUsuario || "").replace(/\D/g, "") ||
+      (agencia?.whatsapp || "").replace(/\D/g, "") ||
+      "";
+
     const registrosSalvos = [];
 
     for (let idx = 0; idx < itensAtivos.length; idx++) {
@@ -1819,12 +1831,13 @@ function GeradorOrcamentoConteudo() {
             : item.aptoSelecionado || null,
         agencia: {
           nome: agencia?.nome || "Caldas Novas Viagens",
-          whatsapp: agencia?.whatsapp || "",
+          whatsapp: whatsappAtendimento,
           cadastur: agencia?.cadastur || "",
         },
         criadoPor: {
           nome: agencia?.nomeUsuario || agencia?.nome || "Colaborador",
           login: agencia?.loginUsuario || agencia?.usuario || "",
+          whatsapp: (agencia?.whatsappUsuario || "").replace(/\D/g, "") || "",
           permissao: agencia?.permissao || "gestor",
         },
         checkin,
@@ -3415,7 +3428,7 @@ function GeradorOrcamentoConteudo() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">Nome Completo</label>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">Nome Completo *</label>
                   <input
                     type="text"
                     required
@@ -3427,7 +3440,7 @@ function GeradorOrcamentoConteudo() {
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">E-mail / Login</label>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">E-mail / Login *</label>
                   <input
                     type="text"
                     required
@@ -3439,7 +3452,7 @@ function GeradorOrcamentoConteudo() {
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">Senha de Acesso</label>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">Senha de Acesso *</label>
                   <input
                     type="text"
                     required
@@ -3451,6 +3464,22 @@ function GeradorOrcamentoConteudo() {
                 </div>
 
                 <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    WhatsApp com DDD <span className="text-[10px] text-slate-400 font-normal">(opcional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Ex: 64999999999 (vazio = empresa)"
+                    value={novoUsuario.whatsapp}
+                    onChange={(e) =>
+                      setNovoUsuario({ ...novoUsuario, whatsapp: e.target.value.replace(/\D/g, "") })
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-900 outline-none focus:ring-2 focus:ring-brand-900 font-mono"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">Permissão</label>
                   <select
                     value={novoUsuario.permissao}
@@ -3523,6 +3552,12 @@ function GeradorOrcamentoConteudo() {
                               >
                                 {senhaVisivel ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                               </button>
+                            </span>
+                            <span className="flex items-center gap-1">
+                              WhatsApp:
+                              <strong className="text-emerald-800 font-mono">
+                                {u.whatsapp ? u.whatsapp : "Padrão da empresa"}
+                              </strong>
                             </span>
                           </div>
                         </div>
