@@ -165,7 +165,7 @@ export default function GestaoOrcamentos() {
     }
     const ag = JSON.parse(dadosSalvos);
     setAgencia(ag);
-    carregarDados(ag.id);
+    carregarDados(ag);
     carregarConfigAgencia(ag.id);
   }, []);
 
@@ -219,7 +219,14 @@ export default function GestaoOrcamentos() {
     }
   };
 
-  const carregarDados = async (agenciaId) => {
+  const carregarDados = async (agObj) => {
+    const agenciaId = agObj?.id;
+    if (!agenciaId) return;
+
+    const isGestorAtual = !agObj?.permissao || agObj.permissao === "gestor";
+    const loginAtual = (agObj?.loginUsuario || agObj?.usuario || "").trim().toLowerCase();
+    const nomeAtual = (agObj?.nomeUsuario || "").trim().toLowerCase();
+
     try {
       setCarregando(true);
 
@@ -230,7 +237,19 @@ export default function GestaoOrcamentos() {
       const snapOrc = await getDocs(qOrc);
       const listaOrc = [];
       snapOrc.forEach((d) => {
-        listaOrc.push({ id: d.id, ...d.data() });
+        const dados = { id: d.id, ...d.data() };
+
+        // Se for Usuário (Apenas cotações), filtra somente as cotações criadas por ele
+        if (!isGestorAtual) {
+          const autorLogin = (dados.criadoPor?.login || "").trim().toLowerCase();
+          const autorNome = (dados.criadoPor?.nome || "").trim().toLowerCase();
+          const pertenceAoUsuario =
+            (loginAtual && autorLogin === loginAtual) ||
+            (!autorLogin && nomeAtual && autorNome === nomeAtual);
+          if (!pertenceAoUsuario) return;
+        }
+
+        listaOrc.push(dados);
       });
 
       listaOrc.sort((a, b) => {
@@ -243,35 +262,37 @@ export default function GestaoOrcamentos() {
       });
       setOrcamentos(listaOrc);
 
-      try {
-        const colabRef = collection(db, "agencias", agenciaId, "usuarios");
-        const snapColab = await getDocs(colabRef);
-        const listaColab = [];
-        snapColab.forEach((d) => {
-          const dados = d.data();
-          if (dados.nome) {
-            listaColab.push({
-              id: d.id,
-              nome: dados.nome,
-              login: dados.login || "",
-            });
-          }
-        });
+      if (isGestorAtual) {
+        try {
+          const colabRef = collection(db, "agencias", agenciaId, "usuarios");
+          const snapColab = await getDocs(colabRef);
+          const listaColab = [];
+          snapColab.forEach((d) => {
+            const dados = d.data();
+            if (dados.nome) {
+              listaColab.push({
+                id: d.id,
+                nome: dados.nome,
+                login: dados.login || "",
+              });
+            }
+          });
 
-        listaOrc.forEach((item) => {
-          const autor = item.criadoPor?.nome;
-          if (autor && !listaColab.some((c) => c.nome.toLowerCase() === autor.toLowerCase())) {
-            listaColab.push({
-              id: autor,
-              nome: autor,
-              login: item.criadoPor?.login || autor,
-            });
-          }
-        });
+          listaOrc.forEach((item) => {
+            const autor = item.criadoPor?.nome;
+            if (autor && !listaColab.some((c) => c.nome.toLowerCase() === autor.toLowerCase())) {
+              listaColab.push({
+                id: autor,
+                nome: autor,
+                login: item.criadoPor?.login || autor,
+              });
+            }
+          });
 
-        setColaboradores(listaColab);
-      } catch (errColab) {
-        console.warn("Colaboradores não carregados:", errColab);
+          setColaboradores(listaColab);
+        } catch (errColab) {
+          console.warn("Colaboradores não carregados:", errColab);
+        }
       }
     } catch (err) {
       console.error("Erro ao carregar orçamentos:", err);
@@ -595,6 +616,7 @@ export default function GestaoOrcamentos() {
       filtroCheckin === "" || (o.checkin && o.checkin === filtroCheckin);
 
     const bateColaborador =
+      !ehGestor ||
       filtroColaborador === "todos" ||
       (o.criadoPor?.login && o.criadoPor.login.toLowerCase() === filtroColaborador.toLowerCase()) ||
       (o.criadoPor?.nome && o.criadoPor.nome.toLowerCase() === filtroColaborador.toLowerCase());
@@ -698,8 +720,9 @@ export default function GestaoOrcamentos() {
     const slugCategoriaArquivo = abaCategoria === "excursoes" ? "Excursoes" : "Pacotes_Reservas";
 
     const resumoFiltros = [`Aba: ${nomeCategoriaAba}`];
+    if (!ehGestor && agencia?.nomeUsuario) resumoFiltros.push(`Consultor: ${agencia.nomeUsuario}`);
     if (filtroPeriodo !== "todos") resumoFiltros.push(`Período: ${filtroPeriodo.toUpperCase()}`);
-    if (filtroColaborador !== "todos") resumoFiltros.push(`Vendedor: ${filtroColaborador}`);
+    if (ehGestor && filtroColaborador !== "todos") resumoFiltros.push(`Vendedor: ${filtroColaborador}`);
     if (filtroStatusVenda !== "todos") {
       resumoFiltros.push(`Status: ${filtroStatusVenda === "fechado" ? "Vendas Fechadas" : "Em Aberto"}`);
     }
@@ -1033,33 +1056,31 @@ export default function GestaoOrcamentos() {
     const ws = XLSX.utils.aoa_to_sheet(matriz);
     ws["!merges"] = merges;
 
-    // Largura confortável das colunas
     ws["!cols"] = [
-      { wch: 16 }, // ID / COMPARATIVO
-      { wch: 19 }, // DATA / HORA
-      { wch: 22 }, // VENDEDOR
-      { wch: 26 }, // CLIENTE
-      { wch: 17 }, // WHATSAPP
-      { wch: 30 }, // HOTEL / RESORT
-      { wch: 22 }, // ACOMODAÇÃO
-      { wch: 22 }, // PERÍODO
-      { wch: 24 }, // HÓSPEDES
-      { wch: 17 }, // STATUS
-      { wch: 38 }, // REGIME / PROPOSTA
-      { wch: 17 }, // VALOR FECHADO
-      ...(ehGestor ? [{ wch: 16 }, { wch: 17 }] : []), // CUSTO NET + LUCRO REAL
-      { wch: 13 }, // FOLLOW-UP
+      { wch: 16 },
+      { wch: 19 },
+      { wch: 22 },
+      { wch: 26 },
+      { wch: 17 },
+      { wch: 30 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 24 },
+      { wch: 17 },
+      { wch: 38 },
+      { wch: 17 },
+      ...(ehGestor ? [{ wch: 16 }, { wch: 17 }] : []),
+      { wch: 13 },
     ];
 
-    // Altura das linhas de destaque
     ws["!rows"] = [
-      { hpt: 30 }, // Banner Título
-      { hpt: 20 }, // Subtítulo Filtros
-      { hpt: 10 }, // Espaço
-      { hpt: 22 }, // KPI Título
-      { hpt: 26 }, // KPI Valor
-      { hpt: 10 }, // Espaço
-      { hpt: 26 }, // Cabeçalho Tabela
+      { hpt: 30 },
+      { hpt: 20 },
+      { hpt: 10 },
+      { hpt: 22 },
+      { hpt: 26 },
+      { hpt: 10 },
+      { hpt: 26 },
     ];
 
     const wb = XLSX.utils.book_new();
@@ -1103,8 +1124,13 @@ export default function GestaoOrcamentos() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <div>
-            <h1 className="font-bold text-base md:text-lg leading-tight">Histórico de Cotações Geradas</h1>
-            <p className="text-xs text-brand-100">{agencia?.nome || "Painel da Agência"}</p>
+            <h1 className="font-bold text-base md:text-lg leading-tight">
+              {ehGestor ? "Histórico de Cotações Geradas" : "Minhas Cotações Geradas"}
+            </h1>
+            <p className="text-xs text-brand-100">
+              {agencia?.nome || "Painel da Agência"}
+              {!ehGestor && agencia?.nomeUsuario ? ` • ${agencia.nomeUsuario}` : ""}
+            </p>
           </div>
         </div>
 
@@ -1132,7 +1158,7 @@ export default function GestaoOrcamentos() {
           )}
 
           <button
-            onClick={() => agencia && carregarDados(agencia.id)}
+            onClick={() => agencia && carregarDados(agencia)}
             className="p-2 bg-brand-800 hover:bg-brand-700 rounded-lg text-white transition flex items-center gap-1.5 text-xs font-semibold"
             title="Atualizar lista"
           >
@@ -1259,7 +1285,7 @@ export default function GestaoOrcamentos() {
         {/* BARRA DE PESQUISA, FILTROS AMPLOS E DATAS */}
         <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-3">
+            <div className={ehGestor ? "sm:col-span-3" : "sm:col-span-6"}>
               <label className="text-[11px] font-bold uppercase text-slate-500 block mb-1">
                 Pesquisar
               </label>
@@ -1278,29 +1304,31 @@ export default function GestaoOrcamentos() {
               </div>
             </div>
 
-            <div className="sm:col-span-3">
-              <label className="text-[11px] font-bold uppercase text-slate-500 block mb-1">
-                Vendedor / Usuário
-              </label>
-              <div className="relative">
-                <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <select
-                  value={filtroColaborador}
-                  onChange={(e) => {
-                    setFiltroColaborador(e.target.value);
-                    setPaginaAtual(1);
-                  }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl py-2 pl-9 pr-2 text-xs md:text-sm text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-semibold"
-                >
-                  <option value="todos">Todos os Vendedores</option>
-                  {colaboradores.map((c) => (
-                    <option key={c.id} value={c.login || c.nome}>
-                      {c.nome}
-                    </option>
-                  ))}
-                </select>
+            {ehGestor && (
+              <div className="sm:col-span-3">
+                <label className="text-[11px] font-bold uppercase text-slate-500 block mb-1">
+                  Vendedor / Usuário
+                </label>
+                <div className="relative">
+                  <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <select
+                    value={filtroColaborador}
+                    onChange={(e) => {
+                      setFiltroColaborador(e.target.value);
+                      setPaginaAtual(1);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl py-2 pl-9 pr-2 text-xs md:text-sm text-slate-800 outline-none focus:ring-2 focus:ring-brand-900 font-semibold"
+                  >
+                    <option value="todos">Todos os Vendedores</option>
+                    {colaboradores.map((c) => (
+                      <option key={c.id} value={c.login || c.nome}>
+                        {c.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="sm:col-span-2">
               <label className="text-[11px] font-bold uppercase text-slate-500 block mb-1">
